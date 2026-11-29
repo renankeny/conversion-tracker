@@ -63,6 +63,8 @@
         :blurred="c.blurred"
         :comparisons="c.comparisons"
         :delivery="c.delivery"
+        :clickable="c.clickable"
+        @click="onCardClick(c.id)"
       />
     </div>
 
@@ -97,7 +99,13 @@
         <div class="section-header">
           <h3 class="section-title">Funil de conversão</h3>
         </div>
-        <ConversionFunnel :events="summaryData?.events || []" :steps="funnelSteps" :lead-total="panelLeadsTotal" :subtitle="funnelSubtitle" />
+        <ConversionFunnel
+          :events="summaryData?.events || []"
+          :steps="funnelSteps"
+          :lead-total="panelLeadsTotal"
+          :purchase-total="panelPurchasesTotal"
+          :subtitle="funnelSubtitle"
+        />
       </div>
     </div>
 
@@ -120,6 +128,18 @@
       :currency="currency"
       public-mode
     />
+
+    <RefundDetailsModal
+      v-model="refundModalOpen"
+      :currency="currency"
+      :blurred="privacyMode"
+      :period-label="periodLabel"
+      :items="refundModalItems"
+      :loading="refundModalLoading"
+      :error="refundModalError"
+      public-mode
+      @retry="retryRefunds"
+    />
   </div>
 </template>
 
@@ -138,6 +158,7 @@ import GeoGlobe from '~/components/dashboard/GeoGlobe.vue'
 import RecentPurchases from '~/components/dashboard/RecentPurchases.vue'
 import PeriodSelector from '~/components/dashboard/PeriodSelector.vue'
 import EventDetailsModal from '~/components/events/EventDetailsModal.vue'
+import RefundDetailsModal from '~/components/dashboard/RefundDetailsModal.vue'
 import { usePublicDashboardView } from '~/composables/usePublicDashboardView'
 
 const route = useRoute()
@@ -155,8 +176,10 @@ const {
   loading, isRefreshing, adsLoading, loadError, pixelLabel, currency,
   headerSubtitle, chartSubtitle, funnelSubtitle, purchasesSubtitle, periodLabel,
   summaryData, seriesData, recentPurchases, geoData, trafficQuality, heatmap, trackableLinks,
-  metaCreatives, googleKeywords, panelLeadsTotal, salesGoal, visibleCards, funnelSteps,
-  purchaseModalOpen, purchaseSelected, onPurchaseSelect, refresh, retryLoad,
+  metaCreatives, googleKeywords, panelLeadsTotal, panelPurchasesTotal, salesGoal, visibleCards, funnelSteps,
+  purchaseModalOpen, purchaseSelected, onPurchaseSelect,
+  refundModalOpen, refundModalLoading, refundModalError, refundModalItems, retryRefunds, onCardClick,
+  refresh, retryLoad,
 } = usePublicDashboardView(token)
 
 useHead({ title: computed(() => formatTitle(pixelLabel.value || 'Dashboard')) })

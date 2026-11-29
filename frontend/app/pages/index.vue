@@ -55,6 +55,8 @@
         :blurred="card.blurred"
         :comparisons="card.comparisons"
         :delivery="card.delivery"
+        :clickable="card.clickable"
+        @click="onCardClick(card.id)"
       />
     </div>
 
@@ -106,7 +108,13 @@
             Editar funil
           </BaseButton>
         </div>
-        <ConversionFunnel :events="summaryData?.events || []" :steps="funnelSteps" :lead-total="panelLeadsTotal" :subtitle="funnelSubtitle" />
+        <ConversionFunnel
+          :events="summaryData?.events || []"
+          :steps="funnelSteps"
+          :lead-total="panelLeadsTotal"
+          :purchase-total="panelPurchasesTotal"
+          :subtitle="funnelSubtitle"
+        />
       </div>
     </div>
 
@@ -124,6 +132,17 @@
 
     <!-- Modais -->
     <EventDetailsModal v-model="purchaseModalOpen" :source="purchaseSelected" :currency="activeCurrency" />
+
+    <RefundDetailsModal
+      v-model="refundModalOpen"
+      :currency="activeCurrency"
+      :blurred="dashboardStore.privacyMode"
+      :period-label="periodLabel"
+      :items="refundModalItems"
+      :loading="refundModalLoading"
+      :error="refundModalError"
+      @retry="retryRefunds"
+    />
 
     <EventPickerModal
       v-model="cardsEditorOpen"
@@ -178,6 +197,7 @@ import HealthAlertsBanner from '~/components/dashboard/HealthAlertsBanner.vue'
 import SalesGoalProgressCard from '~/components/dashboard/SalesGoalProgressCard.vue'
 import TrafficQualityCard from '~/components/dashboard/TrafficQualityCard.vue'
 import EventDetailsModal from '~/components/events/EventDetailsModal.vue'
+import RefundDetailsModal from '~/components/dashboard/RefundDetailsModal.vue'
 import EventPickerModal from '~/components/dashboard/EventPickerModal.vue'
 import ConfirmModal from '~/components/ConfirmModal.vue'
 import { useDashboardView } from '~/composables/useDashboardView'
@@ -190,7 +210,8 @@ useHead({ title: computed(() => formatTitle('Dashboard')) })
 const {
   dashboardStore, loading, isRefreshing, adsLoading, summaryData, seriesData, trafficQuality, heatmap, trackableLinks, filteredSeriesPoints,
   metaCreatives, googleKeywords, recentPurchases, geoData, purchaseModalOpen, purchaseSelected, onPurchaseSelect,
-  headerSubtitle, chartSubtitle, funnelSubtitle, purchasesSubtitle, periodLabel, selectedPixelObj, activeCurrency, panelLeadsTotal, salesGoal,
+  refundModalOpen, refundModalLoading, refundModalError, refundModalItems, retryRefunds, onCardClick,
+  headerSubtitle, chartSubtitle, funnelSubtitle, purchasesSubtitle, periodLabel, selectedPixelObj, activeCurrency, panelLeadsTotal, panelPurchasesTotal, salesGoal,
   hasCustomCardPrefs, cardsEditorOpen, savingCardsPrefs, enabledCardIds, cardOrder, cardPickerOptions, visibleCards,
   onSaveCards, onResetCardsDefault, funnelEditorOpen, savingFunnelPrefs, enabledFunnelEvents, funnelOrder,
   funnelPickerOptions, funnelSteps, onSaveFunnelEvents, eventLabelOverrides, refresh,

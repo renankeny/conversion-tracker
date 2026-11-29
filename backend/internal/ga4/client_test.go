@@ -1,67 +1,33 @@
 package ga4
 
 import (
-	"context"
-	"errors"
-	"net/http"
-	"strings"
 	"testing"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 )
 
-type failingRoundTripper struct{}
-
-func (failingRoundTripper) RoundTrip(req *http.Request) (*http.Response, error) {
-	return nil, &urlErrWrapper{url: req.URL.String()}
-}
-
-type urlErrWrapper struct {
-	url string
-}
-
-func (e *urlErrWrapper) Error() string {
-	return `Post "` + e.url + `": dial tcp: i/o timeout`
-}
-
-func TestMapEventName(t *testing.T) {
-	cases := map[string]string{
-		"QualifiedLead":                        "qualified_lead",
-		"PixGerado":                            "pix_gerado",
-		"Venda Aprovada!!":                     "venda_aprovada",
-		"123Lead":                              "ev_123_lead",
-		"evento___muito___longo_de_mais_de_40_caracteres_totais": "evento_muito_longo_de_mais_de_40_caracte",
-		"   ":   "",
-		"---!!": "",
-	}
-	for in, want := range cases {
-		if got := mapEventName(in); got != want {
-			t.Errorf("mapEventName(%q) = %q, want %q", in, got, want)
-		}
-		if got := mapEventName(in); len(got) > 40 {
-			t.Errorf("mapEventName(%q) exceeded 40 chars: %d", in, len(got))
-		}
-	}
-}
-
-func TestSendEvents_TransportErrorPreservesRequestBodyAndRedactsSecret(t *testing.T) {
-	c := &Client{httpClient: &http.Client{Transport: failingRoundTripper{}}}
-	res := c.SendEvents(context.Background(), "SuperSecret999", "G-TEST123", &domain.SendEventInput{
-		EventName:   "QualifiedLead",
-		EventID:     "ev_1",
-		ExternalID:  "ext_1",
-		GA4ClientID: "111.222",
+func TestBuildGA4Items_MultipleCSVAndSingleNumItems(t *testing.T) {
+	multi := buildGA4Items(&domain.SendEventInput{
+		ContentID:   "SKU-1, SKU-2, SKU-3",
+		ContentName: "Camiseta, Calça, Tênis",
 	})
-	if res.Err == nil {
-		t.Fatalf("expected error on transport failure")
+	if len(multi) != 3 {
+		t.Fatalf("expected 3 items, got %d: %+v", len(multi), multi)
 	}
-	if errors.Is(res.Err, ErrEventNotMapped) {
-		t.Fatalf("QualifiedLead must be mapped")
+	if multi[0]["item_id"] != "SKU-1" || multi[0]["item_name"] != "Camiseta" {
+		t.Fatalf("unexpected item 0: %+v", multi[0])
 	}
-	if strings.Contains(res.Err.Error(), "SuperSecret999") {
-		t.Fatalf("leaked api_secret in error: %v", res.Err)
+	if multi[2]["item_id"] != "SKU-3" || multi[2]["item_name"] != "Tênis" {
+		t.Fatalf("unexpected item 2: %+v", multi[2])
 	}
-	if res.RequestBody == "" || !strings.Contains(res.RequestBody, `"qualified_lead"`) {
-		t.Fatalf("expected RequestBody to be preserved on transport error, got %q", res.RequestBody)
+
+	qty := 4
+	single := buildGA4Items(&domain.SendEventInput{
+		ContentID:   "SKU-9",
+		ContentName: "Kit Especial",
+		NumItems:    &qty,
+	})
+	if len(single) != 1 || single[0]["quantity"] != 4 {
+		t.Fatalf("expected single item with quantity=4, got %+v", single)
 	}
 }

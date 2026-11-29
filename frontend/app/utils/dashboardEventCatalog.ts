@@ -3,7 +3,7 @@ import {
   Eye, Layers, UserPlus, Phone, ShoppingCart, Heart,
   Lock, CreditCard, CheckCircle, Receipt, AlertTriangle, DollarSign,
   TrendingUp, Target, MousePointerClick, Wallet, BarChart3, Award,
-  MessageCircle, Percent,
+  MessageCircle, Percent, RotateCcw,
 } from 'lucide-vue-next'
 import { MetaAdsIcon, GoogleAdsIcon } from '~/utils/adIcons'
 import type { AdPlatformLiveInsights, PanelAudit, PreviousPeriodMetrics, SourceBreakdown } from '#shared/types'
@@ -16,6 +16,10 @@ export const FAILED_CARD_LABEL = 'Eventos com Falha'
 export const REVENUE_CARD_ID = '__revenue__'
 export const REVENUE_CARD_ICON = DollarSign
 export const REVENUE_CARD_LABEL = 'Total Vendido'
+
+export const REFUND_CARD_ID = '__refunds__'
+export const REFUND_CARD_ICON = RotateCcw
+export const REFUND_CARD_LABEL = 'Reembolso'
 
 export type CardFormat = 'number' | 'currency' | 'percent' | 'roas'
 export type CardCategory = 'event' | 'general' | 'meta' | 'google'
@@ -49,6 +53,7 @@ export const EXTRA_CARD_CATALOG: EventCatalogEntry[] = [
   { id: '__total_spend__', label: 'Investimento Total', icon: Wallet, variant: 'primary', color: 'var(--brand)', format: 'currency', category: 'general', privateValue: true },
   { id: '__total_cpa__', label: 'Custo por Venda (CPA)', icon: Award, variant: 'primary', color: 'var(--brand)', format: 'currency', category: 'general', changeInverse: true },
   { id: REVENUE_CARD_ID, label: REVENUE_CARD_LABEL, icon: DollarSign, variant: 'success', color: 'var(--success)', format: 'currency', category: 'general', privateValue: true },
+  { id: REFUND_CARD_ID, label: REFUND_CARD_LABEL, icon: RotateCcw, variant: 'danger', color: 'var(--danger)', format: 'currency', category: 'general', privateValue: true, changeInverse: true },
   { id: '__ad_messages__', label: 'Mensagens de Anúncios', icon: MessageCircle, variant: 'info', color: 'var(--info)', format: 'number', category: 'general' },
   { id: '__total_cpl__', label: 'Custo por Lead (CPL)', icon: Target, variant: 'primary', color: 'var(--brand)', format: 'currency', category: 'general', changeInverse: true },
   { id: '__conv_rate__', label: 'Taxa de Conversão', icon: Percent, variant: 'primary', color: 'var(--brand)', format: 'percent', category: 'general' },
@@ -87,7 +92,7 @@ export const CATALOG_IDS = EVENT_CATALOG.map((e) => e.id)
 export const ALL_CARD_IDS = FULL_CARD_CATALOG.map((e) => e.id)
 
 export const DEFAULT_ENABLED_CARDS = [
-  '__total_spend__', 'Purchase', '__total_cpa__', REVENUE_CARD_ID,
+  '__total_spend__', 'Purchase', '__total_cpa__', REVENUE_CARD_ID, REFUND_CARD_ID,
   '__ad_messages__', 'Lead', '__total_cpl__', '__conv_rate__',
   '__total_roas__', '__avg_ticket__', '__ad_clicks__', '__avg_cpc__',
 ]
@@ -110,6 +115,10 @@ export interface DashboardMetricsContext {
   sentOf?: (event: string) => number
   failedTotal: number
   totalRevenue: number
+  refundCount?: number
+  refundAmount?: number
+  chargebackCount?: number
+  chargebackAmount?: number
   currency?: string
   trafficSource?: DashboardTrafficSource
   privacyMode?: boolean
@@ -139,7 +148,8 @@ export function resolvePanelLeads(ctx: DashboardMetricsContext): number {
 }
 
 export function resolvePanelPurchases(ctx: DashboardMetricsContext): number {
-  return Math.max(ctx.panelAudit?.purchases.total ?? 0, ctx.sumOf('Purchase'))
+  if (ctx.panelAudit) return ctx.panelAudit.purchases.total
+  return ctx.sumOf('Purchase')
 }
 
 export function computeCardMetricValue(id: string, ctx: DashboardMetricsContext): number {
@@ -151,7 +161,7 @@ export function computeCardMetricValue(id: string, ctx: DashboardMetricsContext)
 
   const totalLeads = resolvePanelLeads(ctx)
   const totalPurchases = resolvePanelPurchases(ctx)
-  const sentPurchases = Math.max(ctx.panelAudit?.purchases.sent ?? 0, ctx.sentOf ? ctx.sentOf('Purchase') : 0)
+  const sentPurchases = ctx.panelAudit ? ctx.panelAudit.purchases.sent : (ctx.sentOf ? ctx.sentOf('Purchase') : 0)
   const metaLeads = ctx.panelAudit?.leads.meta_total ?? ctx.sourceBreakdown?.meta.leads ?? 0
   const metaPurchases = ctx.panelAudit?.purchases.meta_total ?? ctx.sourceBreakdown?.meta.purchases ?? 0
   const metaRev = ctx.sourceBreakdown?.meta.revenue ?? 0
@@ -162,6 +172,7 @@ export function computeCardMetricValue(id: string, ctx: DashboardMetricsContext)
   switch (id) {
     case FAILED_CARD_ID: return ctx.failedTotal
     case REVENUE_CARD_ID: return ctx.totalRevenue
+    case REFUND_CARD_ID: return ctx.refundAmount ?? 0
     case '__ad_messages__': return ctx.panelAudit?.ad_messages.total ?? 0
     case '__total_spend__': return activeSpend
     case '__total_cpl__': return safeDiv(activeSpend, totalLeads)

@@ -24,13 +24,15 @@ func detectRefundOrChargeback(fields ...string) string {
 			continue
 		}
 		if strings.Contains(s, "chargeback") || strings.Contains(s, "chargedback") ||
-			strings.Contains(s, "charged_back") || strings.Contains(s, "disput") ||
-			strings.Contains(s, "contestad") || strings.Contains(s, "mediac") {
+			strings.Contains(s, "charged_back") || strings.Contains(s, "charge_back") ||
+			strings.Contains(s, "disput") || strings.Contains(s, "protest") ||
+			strings.Contains(s, "contestad") || strings.Contains(s, "contested") ||
+			strings.Contains(s, "claimed") || strings.Contains(s, "mediac") {
 			return domain.EventChargeback
 		}
 		if strings.Contains(s, "refund") || strings.Contains(s, "reembols") ||
 			strings.Contains(s, "estorn") || strings.Contains(s, "devolvid") ||
-			strings.Contains(s, "devoluc") || s == "returned" {
+			strings.Contains(s, "devoluc") || s == "returned" || s == "reversed" {
 			return domain.EventRefund
 		}
 	}
@@ -149,6 +151,11 @@ func (h *Webhooks) processGenericRefund(ctx context.Context, in purchaseInput, r
 		}
 		if h.queue != nil {
 			_ = h.queue.EnqueueRefundAdjustment(ctx, rec.ID)
+		}
+		if h.rdb != nil {
+			wshub.PublishCustom(ctx, h.rdb, in.AccountID, "refund_recorded", map[string]any{
+				"refund_id": rec.ID, "pixel_name": pixelName, "event": in.EventName,
+			})
 		}
 		cache.BumpDashboardVersion(ctx, h.rdb, in.AccountID)
 	}

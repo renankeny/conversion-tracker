@@ -98,7 +98,11 @@ func trafficSourceUserCond(source, userAlias string) string {
 
 func (s *StatsRepo) populateSourceBreakdown(ctx context.Context, f StatsFilter, out *Overview) error {
 	args := []any{}
-	conds := []string{"se.event_name IN ('Lead', 'LeadSubmitted', 'QualifiedLead', 'Purchase')", "se.status = 'sent'"}
+	conds := []string{
+		"se.event_name IN ('Lead', 'LeadSubmitted', 'QualifiedLead', 'Purchase')",
+		"se.status = 'sent'",
+		"(se.event_name <> 'Purchase' OR " + purchaseNotRefundedSQL("se") + ")",
+	}
 	idx := 0
 	add := func(v any) string {
 		args = append(args, v)

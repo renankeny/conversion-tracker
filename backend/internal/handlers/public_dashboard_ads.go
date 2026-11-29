@@ -108,3 +108,27 @@ func (h *PublicDashboard) GoogleKeywords(w http.ResponseWriter, r *http.Request)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	_, _ = w.Write(raw)
 }
+
+// Refunds lista os estornos do período para o modal do card Reembolso no Portal Público (sem expor email/telefone crus).
+func (h *PublicDashboard) Refunds(w http.ResponseWriter, r *http.Request) {
+	p, err := h.resolvePixel(r)
+	if err != nil {
+		writeError(w, http.StatusNotFound, "link inválido ou desativado")
+		return
+	}
+	from, to := parsePublicRange(r)
+	src := r.URL.Query().Get("traffic_source")
+	h.writeCached(w, r, "refunds", p, to, func(ctx context.Context) (any, error) {
+		items, lerr := h.stats.ListPeriodRefunds(ctx, repo.StatsFilter{
+			From: from, To: to, PixelName: p.Name, AccountID: p.AccountID, TrafficSource: src,
+		}, 100)
+		if lerr != nil {
+			return nil, lerr
+		}
+		for i := range items {
+			items[i].CustomerEmail = ""
+			items[i].CustomerPhone = ""
+		}
+		return map[string]any{"data": items, "total": len(items)}, nil
+	})
+}

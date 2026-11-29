@@ -1,4 +1,5 @@
 import {
+  REFUND_CARD_ID,
   REVENUE_CARD_ID,
   catalogById,
   resolvePanelLeads,
@@ -9,7 +10,7 @@ import {
 export interface CardComparisonChip {
   label: string
   value: string
-  tone: 'meta' | 'google' | 'panel' | 'muted'
+  tone: 'meta' | 'google' | 'panel' | 'muted' | 'danger'
 }
 
 export interface CardDeliveryAudit {
@@ -71,6 +72,10 @@ function computePreviousMetric(id: string, ctx: DashboardMetricsContext): { val:
     case 'Lead': return { val: prev.leads, formatted: fmtInt(prev.leads) }
     case 'Purchase': return { val: prev.purchases, formatted: fmtInt(prev.purchases) }
     case REVENUE_CARD_ID: return { val: prev.revenue, formatted: money(prev.revenue) }
+    case REFUND_CARD_ID:
+      return prev.refund_amount !== undefined
+        ? { val: prev.refund_amount, formatted: money(prev.refund_amount) }
+        : { val: null }
     case '__total_spend__': return hasAdsPrev ? { val: pSpend, formatted: money(pSpend) } : { val: null }
     case '__ad_clicks__': return hasAdsPrev ? { val: pClicks, formatted: fmtInt(pClicks) } : { val: null }
     case '__avg_cpc__': {
@@ -212,6 +217,11 @@ export function computeCardRichDetails(id: string, currentVal: number, ctx: Dash
     if (gSpend > 0) comparisons.push({ label: 'Google', value: fmtRoas(safeDiv(gRev, gSpend)), tone: 'google' })
   } else if (id === '__conv_rate__') {
     comparisons.push({ label: 'Base', value: `${fmtInt(panelPurchases)} de ${fmtInt(panelLeads)} leads`, tone: 'muted' })
+  } else if (id === REFUND_CARD_ID) {
+    comparisons.push({ label: 'Qtd', value: fmtInt(ctx.refundCount ?? 0), tone: 'muted' })
+    if ((ctx.chargebackCount ?? 0) > 0) {
+      comparisons.push({ label: 'Chargeback', value: fmtInt(ctx.chargebackCount ?? 0), tone: 'danger' })
+    }
   }
 
   return {

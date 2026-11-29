@@ -1,9 +1,4 @@
-// Package handlers — endpoints públicos /loader.js e /tracker.js.
-//
-// O loader é um stub micro (~1KB), cacheável longa duração, que apenas
-// detecta o pixel slug e injeta o tracker principal. O tracker é gerado
-// dinamicamente a partir de tracker.js.tmpl + a config persistida em
-// pixels.tracker_config.
+// Package handlers: endpoints públicos de scripts (/loader.js, /tracker.js e Tray).
 package handlers
 
 import (
@@ -22,69 +17,63 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 )
 
-//go:embed assets/loader.js.tmpl assets/tracker.js.tmpl
+//go:embed assets/loader.js.tmpl assets/tracker.js.tmpl assets/tray-loader.js.tmpl assets/tray-tracker.js.tmpl assets/tray-tracker-gtm.js.tmpl assets/nuvemshop-loader.js.tmpl assets/nuvemshop-tracker.js.tmpl assets/shopify-pixel.js.tmpl
 var assetsFS embed.FS
 
-// TrackerHandler serve /loader.js e /tracker.js
-// a partir dos templates embedados, injetando a configuração do pixel inline.
+// TrackerHandler serve /loader.js, /tracker.js e scripts de e-commerce (Tray, Nuvemshop e Shopify).
 type TrackerHandler struct {
-	pixels         *repo.PixelRepo
-	branding       *repo.BrandingRepo
-	pixelCache     *cache.PixelCache
-	loaderTpl      *template.Template
-	trackerTpl     *template.Template
-	fallbackAPIURL string
+	pixels            *repo.PixelRepo
+	branding          *repo.BrandingRepo
+	pixelCache        *cache.PixelCache
+	loaderTpl         *template.Template
+	trackerTpl        *template.Template
+	trayLoaderTpl     *template.Template
+	trayTrackerTpl    *template.Template
+	trayTrackerGTMTpl *template.Template
+	nuvemLoaderTpl    *template.Template
+	nuvemTrackerTpl   *template.Template
+	shopifyPixelTpl   *template.Template
+	fallbackAPIURL    string
 }
 
 func NewTracker(p *repo.PixelRepo, fallbackAPIURL string) (*TrackerHandler, error) {
-	loaderTpl, err := template.ParseFS(assetsFS, "assets/loader.js.tmpl")
-	if err != nil {
-		return nil, err
+	h := &TrackerHandler{pixels: p, fallbackAPIURL: fallbackAPIURL}
+	if p != nil {
+		h.pixelCache = p.PixelCache()
 	}
-	trackerTpl, err := template.ParseFS(assetsFS, "assets/tracker.js.tmpl")
-	if err != nil {
-		return nil, err
+	specs := []struct {
+		dst  **template.Template
+		path string
+	}{
+		{&h.loaderTpl, "assets/loader.js.tmpl"},
+		{&h.trackerTpl, "assets/tracker.js.tmpl"},
+		{&h.trayLoaderTpl, "assets/tray-loader.js.tmpl"},
+		{&h.trayTrackerTpl, "assets/tray-tracker.js.tmpl"},
+		{&h.trayTrackerGTMTpl, "assets/tray-tracker-gtm.js.tmpl"},
+		{&h.nuvemLoaderTpl, "assets/nuvemshop-loader.js.tmpl"},
+		{&h.nuvemTrackerTpl, "assets/nuvemshop-tracker.js.tmpl"},
+		{&h.shopifyPixelTpl, "assets/shopify-pixel.js.tmpl"},
 	}
-
-	return &TrackerHandler{
-		pixels:         p,
-		pixelCache:     p.PixelCache(),
-		loaderTpl:      loaderTpl,
-		trackerTpl:     trackerTpl,
-		fallbackAPIURL: fallbackAPIURL,
-	}, nil
-}
-
-// SetBranding injeta o repositório Whitelabel para assinatura dinâmica do loader.
-func (h *TrackerHandler) SetBranding(b *repo.BrandingRepo) {
-	h.branding = b
-}
-
-func (h *TrackerHandler) SetPixelCache(pc *cache.PixelCache) {
-	h.pixelCache = pc
-}
-
-// Loader serve /api/v1/loader.js. Cache: 1h (é estático).
-func (h *TrackerHandler) Loader(w http.ResponseWriter, r *http.Request) {
-	// Quando acessado diretamente pelo browser (Accept: text/html),
-	// retorna uma tela preta com o nome da plataforma — não expõe o código fonte.
-	if strings.Contains(r.Header.Get("Accept"), "text/html") {
-		brandName := "Conversion Tracker"
-		if h.branding != nil {
-			if b, err := h.branding.Get(r.Context()); err == nil && b.PlatformName != "" {
-				brandName = b.PlatformName
-			}
+	for _, s := range specs {
+		tpl, err := template.ParseFS(assetsFS, s.path)
+		if err != nil {
+			return nil, err
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = w.Write([]byte(`<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0}html,body{background:#000;height:100%;display:flex;align-items:center;justify-content:center}p{color:#fff;font-family:monospace;font-size:1rem}</style></head><body><p>` + html.EscapeString(brandName) + `</p></body></html>`))
+		*s.dst = tpl
+	}
+	return h, nil
+}
+
+func (h *TrackerHandler) SetBranding(b *repo.BrandingRepo)   { h.branding = b }
+func (h *TrackerHandler) SetPixelCache(pc *cache.PixelCache) { h.pixelCache = pc }
+
+// Loader serve /api/v1/loader.js. Cache: 1h (estático).
+func (h *TrackerHandler) Loader(w http.ResponseWriter, r *http.Request) {
+	if strings.Contains(r.Header.Get("Accept"), "text/html") {
+		h.writeBrandWall(w, r)
 		return
 	}
-
 	pixel := r.URL.Query().Get("pixel")
-	// loader em si não exige pixel válido — quem valida é o tracker.js.
-	// Renderiza só pra deixar o slug visível em comentário.
-
 	var buf bytes.Buffer
 	err := h.loaderTpl.Execute(&buf, map[string]any{
 		"PixelName":   safeSlug(pixel),
@@ -111,10 +100,7 @@ func (h *TrackerHandler) Tracker(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	pc := h.pixelCache
-	if pc == nil && h.pixels != nil {
-		pc = h.pixels.PixelCache()
-	}
+	pc := h.getPixelCache()
 	if cached, ok := pc.GetTrackerScript(r.Context(), pixelName); ok {
 		writeTrackerResponse(w, r, cached.Body, cached.ETag)
 		return
@@ -188,6 +174,31 @@ func (h *TrackerHandler) Tracker(w http.ResponseWriter, r *http.Request) {
 
 	script := pc.SetTrackerScript(r.Context(), buf.String(), pixel.Name, pixel.PublicToken)
 	writeTrackerResponse(w, r, script.Body, script.ETag)
+}
+
+func (h *TrackerHandler) brandName(r *http.Request) string {
+	if h.branding != nil {
+		if b, err := h.branding.Get(r.Context()); err == nil && strings.TrimSpace(b.PlatformName) != "" {
+			return strings.TrimSpace(b.PlatformName)
+		}
+	}
+	return "Conversion Tracker"
+}
+
+func (h *TrackerHandler) writeBrandWall(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write([]byte(`<!doctype html><html><head><meta charset="utf-8"><style>*{margin:0;padding:0}html,body{background:#000;height:100%;display:flex;align-items:center;justify-content:center}p{color:#fff;font-family:monospace;font-size:1rem}</style></head><body><p>` + html.EscapeString(h.brandName(r)) + `</p></body></html>`))
+}
+
+func (h *TrackerHandler) getPixelCache() *cache.PixelCache {
+	if h.pixelCache != nil {
+		return h.pixelCache
+	}
+	if h.pixels != nil {
+		return h.pixels.PixelCache()
+	}
+	return nil
 }
 
 func writeTrackerResponse(w http.ResponseWriter, r *http.Request, body, etag string) {

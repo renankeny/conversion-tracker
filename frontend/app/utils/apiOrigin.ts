@@ -48,3 +48,21 @@ export const buildPixelSnippet = (
     `<script async src="${origin}/api/v1/loader.js?pixel=${encodeURIComponent(identifier)}"></script>`,
   ].join('\n')
 }
+
+/**
+ * Monta o snippet HTML leve para a vitrine da Tray (Etapa 1 no GTM).
+ * Usa sempre a URL pública da própria plataforma (sem CNAME customizado).
+ */
+export const buildTrayLoaderSnippet = (
+  apiUrl: string,
+  pixelName: string,
+  publicToken?: string,
+  brandName = 'Sua Plataforma',
+): string => {
+  const origin = getApiOrigin(apiUrl)
+  const identifier = publicToken || pixelName
+  return [
+    `<!-- ${brandName} Tray: ${pixelName} -->`,
+    `<script async src="${origin}/api/v1/tray-loader.js?pixel=${encodeURIComponent(identifier)}"></script>`,
+  ].join('\n')
+}

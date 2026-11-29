@@ -59,6 +59,7 @@ interface Props {
   events: CounterSummaryRow[]
   steps: FunnelStepDef[]
   leadTotal?: number
+  purchaseTotal?: number
   subtitle?: string
 }
 
@@ -81,6 +82,9 @@ const enrichedSteps = computed(() =>
         + (eventCounts.value.get('LeadSubmitted') ?? 0)
         + (eventCounts.value.get('QualifiedLead') ?? 0)
       return { ...s, count: Math.max(props.leadTotal ?? 0, summed) }
+    }
+    if (s.event === 'Purchase' && props.purchaseTotal !== undefined) {
+      return { ...s, count: props.purchaseTotal }
     }
     return {
       ...s,

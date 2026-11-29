@@ -22,6 +22,11 @@ export interface DashboardStats {
   total_events: number
   tracked_users: number
   total_revenue?: number
+  refund_count?: number
+  refund_amount?: number
+  chargeback_count?: number
+  chargeback_amount?: number
+  net_revenue?: number
   traffic_quality?: TrafficQualityStats
   source_breakdown?: SourceBreakdown
   panel_audit?: PanelAudit
@@ -66,6 +71,24 @@ export interface PreviousPeriodMetrics {
   leads: number
   purchases: number
   revenue: number
+  refund_count?: number
+  refund_amount?: number
+}
+
+export interface DashboardRefundItem {
+  id: number
+  pixel_name: string
+  gateway: string
+  order_id: string
+  refund_type: 'refund' | 'chargeback' | string
+  amount: number
+  currency: string
+  product_name: string
+  refunded_at: string
+  customer_name: string
+  customer_email: string
+  customer_phone: string
+  external_id: string
 }
 
 export interface HeatmapBucket {

@@ -1,9 +1,10 @@
 import type { Component } from 'vue'
 import { useDashboardStore } from '~/stores/useDashboardStore'
 import { useDashboardFetch } from '~/composables/useDashboardFetch'
+import { useDashboardRefundsModal } from '~/composables/useDashboardRefundsModal'
 import {
   EVENT_CATALOG, FULL_CARD_CATALOG, ALL_CARD_IDS, DEFAULT_ENABLED_CARDS, CATALOG_IDS,
-  DEFAULT_FUNNEL_EVENTS, catalogById, computeCardMetricValue, resolveCardIcon, resolvePanelLeads, resolvePanelPurchases,
+  DEFAULT_FUNNEL_EVENTS, REFUND_CARD_ID, catalogById, computeCardMetricValue, resolveCardIcon, resolvePanelLeads, resolvePanelPurchases,
   type CardFormat, type DashboardMetricsContext, type EventCatalogEntry,
 } from '~/utils/dashboardEventCatalog'
 import { computeCardRichDetails, type CardRichDetails } from '~/utils/dashboardCardDetails'
@@ -21,6 +22,7 @@ export interface DashboardVisibleCard extends CardRichDetails {
   variant: EventCatalogEntry['variant']
   value: number
   format?: CardFormat
+  clickable?: boolean
 }
 
 const PERIOD_LABELS: Record<string, string> = {
@@ -43,8 +45,16 @@ export const useDashboardView = () => {
   const {
     loading, isRefreshing, adsLoading, summaryData, seriesData, trafficQuality, sourceBreakdown,
     panelAudit, previousPeriod, heatmap, metaInsights, googleInsights, metaCreatives,
-    googleKeywords, recentPurchases, geoData, totalRevenue, monthlyGoal, trackableLinks, refresh,
+    googleKeywords, recentPurchases, geoData, totalRevenue, refundCount, refundAmount,
+    chargebackCount, chargebackAmount, monthlyGoal, trackableLinks, refresh,
   } = useDashboardFetch(selectedPixel)
+
+  const dashboardApi = useDashboard()
+  const refundsModal = useDashboardRefundsModal((signal) => {
+    const { from, to } = dashboardStore.getDateRange()
+    return dashboardApi.refunds({ from, to, pixel: selectedPixel.value, traffic_source: dashboardStore.trafficSource, limit: 100 }, signal)
+  })
+  const onCardClick = (id: string) => { if (id === REFUND_CARD_ID) refundsModal.openModal() }
 
   const purchaseModalOpen = ref(false)
   const purchaseSelected = ref<GroupedEvent | null>(null)
@@ -111,6 +121,10 @@ export const useDashboardView = () => {
     sentOf,
     failedTotal: failedTotal.value,
     totalRevenue: totalRevenue.value,
+    refundCount: refundCount.value,
+    refundAmount: refundAmount.value,
+    chargebackCount: chargebackCount.value,
+    chargebackAmount: chargebackAmount.value,
     currency: activeCurrency.value,
     trafficSource: dashboardStore.trafficSource,
     privacyMode: dashboardStore.privacyMode,
@@ -122,6 +136,7 @@ export const useDashboardView = () => {
   }))
 
   const panelLeadsTotal = computed(() => resolvePanelLeads(metricsCtx.value))
+  const panelPurchasesTotal = computed(() => resolvePanelPurchases(metricsCtx.value))
   const periodLabel = computed(() => PERIOD_LABELS[dashboardStore.period] || 'Hoje')
 
   const salesGoal = computed(() => {
@@ -146,7 +161,7 @@ export const useDashboardView = () => {
       const e = catalogById.get(id)
       if (!e) continue
       const value = computeCardMetricValue(id, ctx)
-      cards.push({ id, label: eventLabel(id, e.label), icon: resolveCardIcon(e, ctx.trafficSource), variant: e.variant, value, format: e.format, ...computeCardRichDetails(id, value, ctx) })
+      cards.push({ id, label: eventLabel(id, e.label), icon: resolveCardIcon(e, ctx.trafficSource), variant: e.variant, value, format: e.format, clickable: id === REFUND_CARD_ID, ...computeCardRichDetails(id, value, ctx) })
     }
     return cards
   })
@@ -200,7 +215,9 @@ export const useDashboardView = () => {
   return {
     dashboardStore, loading, isRefreshing, adsLoading, summaryData, seriesData, trafficQuality, heatmap, trackableLinks, filteredSeriesPoints,
     metaCreatives, googleKeywords, recentPurchases, geoData, purchaseModalOpen, purchaseSelected, onPurchaseSelect,
-    headerSubtitle, chartSubtitle, funnelSubtitle, purchasesSubtitle, periodLabel, selectedPixelObj, activeCurrency, panelLeadsTotal, salesGoal,
+    refundModalOpen: refundsModal.open, refundModalLoading: refundsModal.loading, refundModalError: refundsModal.error,
+    refundModalItems: refundsModal.items, retryRefunds: refundsModal.retry, onCardClick,
+    headerSubtitle, chartSubtitle, funnelSubtitle, purchasesSubtitle, periodLabel, selectedPixelObj, activeCurrency, panelLeadsTotal, panelPurchasesTotal, salesGoal,
     hasCustomCardPrefs, cardsEditorOpen, savingCardsPrefs, enabledCardIds, cardOrder, cardPickerOptions, visibleCards,
     onSaveCards, onResetCardsDefault, funnelEditorOpen, savingFunnelPrefs, enabledFunnelEvents, funnelOrder,
     funnelPickerOptions, funnelSteps, onSaveFunnelEvents, eventLabelOverrides, refresh,

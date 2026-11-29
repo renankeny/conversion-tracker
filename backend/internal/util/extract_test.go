@@ -13,13 +13,19 @@ func TestExtractUserIDFromUTM(t *testing.T) {
 		{"fb|userIdABC123|seo", "ABC123"},
 		{"userIdXYZ", "XYZ"},  // só userId
 		{"|userId|", ""},      // userId sem id -> ""
-		{"|uidQQQ|", "QQQ"},   // alias uid
-		{"sem_marcador", ""},  // não tem userId/uid
+		{"|uidQQQ|", "QQQ"},                     // alias uid
+		{"sem_marcador", ""},                    // não tem userId/uid
+		{"fb%7CuserIdHOT123%7C", "HOT123"},      // pipe URL-encoded
+		{"fb%257CuserIdKIW456%257C", "KIW456"},  // double-encoded
+		{"100%off%7CuserIdRAW789%7C", "RAW789"}, // % inválido + %7C
 	}
 	for _, c := range cases {
 		if got := ExtractUserIDFromUTM(c.in); got != c.want {
 			t.Errorf("ExtractUserIDFromUTM(%q) = %q, want %q", c.in, got, c.want)
 		}
+	}
+	if got := StripUserIDFromUTM("facebook%7CuserIdHOT123%7C"); got != "facebook" {
+		t.Errorf("StripUserIDFromUTM encoded = %q, want facebook", got)
 	}
 }
 

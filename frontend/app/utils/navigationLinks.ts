@@ -20,6 +20,7 @@ export const integrationLinks: SubNavLink[] = [
   { to: '/integracoes/whatsapp', label: 'WhatsApp', icon: WhatsAppIcon },
   { to: '/integracoes/plataformas', label: 'Checkouts (infoprodutos)' },
   { to: '/integracoes/custom', label: 'Checkouts Personalizados' },
+  { to: '/integracoes/ecommerce', label: 'E-commerce', exact: true },
   { to: '/integracoes/ecommerce/confirmacao-vendas', label: 'Confirmação de Vendas' },
 ]
 

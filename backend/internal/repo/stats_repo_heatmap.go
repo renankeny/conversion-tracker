@@ -7,11 +7,13 @@ import (
 )
 
 type PreviousPeriodMetrics struct {
-	PageViews  int64   `json:"page_views"`
-	AdMessages int64   `json:"ad_messages"`
-	Leads      int64   `json:"leads"`
-	Purchases  int64   `json:"purchases"`
-	Revenue    float64 `json:"revenue"`
+	PageViews    int64   `json:"page_views"`
+	AdMessages   int64   `json:"ad_messages"`
+	Leads        int64   `json:"leads"`
+	Purchases    int64   `json:"purchases"`
+	Revenue      float64 `json:"revenue"`
+	RefundCount  int64   `json:"refund_count"`
+	RefundAmount float64 `json:"refund_amount"`
 }
 
 type DashboardHeatmap struct {
@@ -81,10 +83,13 @@ func (s *StatsRepo) populatePreviousPeriod(ctx context.Context, pf StatsFilter, 
 			FROM sent_events e `+revJoin+`
 			WHERE e.event_name = 'Purchase'
 			  AND e.status = 'sent'
+			  AND ` + purchaseNotRefundedSQL("e") + `
 			  AND e.created_at >= $1 AND e.created_at < $2`+seScope+revExtra+`
 			GROUP BY e.event_id, e.pixel_name
 		) t
 	`, purArgs...).Scan(&dst.Purchases, &dst.Revenue)
+
+	dst.RefundCount, _, dst.RefundAmount, _ = s.queryPeriodRefundTotals(ctx, pf)
 }
 
 func (s *StatsRepo) populateDashboardHeatmap(ctx context.Context, f StatsFilter, dst *DashboardHeatmap) {
@@ -153,6 +158,7 @@ func (s *StatsRepo) populateDashboardHeatmap(ctx context.Context, f StatsFilter,
 			FROM sent_events se` + evJoin + `
 			WHERE se.event_name = 'Purchase'
 			  AND se.status = 'sent'
+			  AND ` + purchaseNotRefundedSQL("se") + `
 			  AND se.created_at >= $1 AND se.created_at < $2` + seScope + evExtra + `
 		) p GROUP BY 1, 2
 	`

@@ -1,9 +1,7 @@
 package handlers
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"net/http"
 	"strings"
 
@@ -11,207 +9,230 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/util"
 )
 
-// caktoItem é um pedido individual da Cakto (suporta v1 objeto único e v2 array).
-type caktoItem struct {
-	ID            string  `json:"id"`
-	Amount        float64 `json:"amount"`     // valor cobrado (com juros)
-	BaseAmount    float64 `json:"baseAmount"` // preço original da oferta
-	Status        string  `json:"status"`
-	Currency      string  `json:"currency"`
-	Type          string  `json:"type"`       // main, order_bump, upsell
-	OfferType     string  `json:"offer_type"` // main, order_bump, upsell (payload atual Cakto)
-	RefundedAt    string  `json:"refundedAt"`
-	ChargedbackAt string  `json:"chargedbackAt"`
-	RefundReason  string  `json:"refund_reason"`
-	Customer   struct {
-		Name  string `json:"name"`
-		Email string `json:"email"`
-		Phone string `json:"phone"`
-	} `json:"customer"`
-	Product struct {
-		ID   any    `json:"id"`
-		Name string `json:"name"`
-	} `json:"product"`
-	Offer struct {
-		ID       string  `json:"id"`
-		Name     string  `json:"name"`
-		Price    float64 `json:"price"`
-		Currency string  `json:"currency"`
-	} `json:"offer"`
-	FBC         string `json:"fbc"`
-	FBP         string `json:"fbp"`
-	SCK         string `json:"sck"`
-	SRC         string `json:"src"`
-	UTMSource   string `json:"utm_source"`
-	UTMTerm     string `json:"utm_term"`
-	UTMMedium   string `json:"utm_medium"`
-	UTMContent  string `json:"utm_content"`
-	UTMCampaign string `json:"utm_campaign"`
-}
-
-type caktoPayload struct {
-	Event  string      `json:"event"`
-	Secret string      `json:"secret"`
-	Data   []caktoItem `json:"-"`
-}
-
-func (p *caktoPayload) UnmarshalJSON(data []byte) error {
-	type alias struct {
-		Event  string          `json:"event"`
-		Secret string          `json:"secret"`
-		Data   json.RawMessage `json:"data"`
-	}
-	var raw alias
-	if err := json.Unmarshal(data, &raw); err != nil {
-		return err
-	}
-	p.Event = raw.Event
-	p.Secret = raw.Secret
-
-	if len(raw.Data) == 0 {
-		return nil
-	}
-
-	for _, b := range raw.Data {
-		switch b {
-		case ' ', '\t', '\n', '\r':
-			continue
-		case '[':
-			return json.Unmarshal(raw.Data, &p.Data)
-		case '{':
-			var single caktoItem
-			if err := json.Unmarshal(raw.Data, &single); err != nil {
-				return err
-			}
-			p.Data = []caktoItem{single}
-			return nil
-		default:
-		}
-		break
-	}
-	return nil
+type caktoSharedAttribution struct {
+	ExternalID string
+	FBC        string
+	FBP        string
 }
 
 // Cakto processa o webhook /webhooks/cakto.
+// Suporta modo individual, empilhado (data array, events array ou array raiz),
+// assinatura X-Cakto-Signature + X-Cakto-Timestamp e secret no corpo JSON.
 func (h *Webhooks) Cakto(w http.ResponseWriter, r *http.Request) {
 	raw, err := readWebhookBody(r)
 	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid body")
 		return
 	}
-	var p caktoPayload
-	if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&p); err != nil {
+	envelopes, err := parseCaktoEnvelopes(raw)
+	if err != nil {
 		writeError(w, http.StatusBadRequest, "invalid json")
 		return
 	}
 
-	ev := strings.ToLower(p.Event)
-	topEventName := ""
-	if ev == "purchase_approved" || ev == "pedido_aprovado" || ev == "approved" {
-		topEventName = domain.EventPurchase
-	} else {
-		topEventName = detectRefundOrChargeback(ev)
+	totalItems := 0
+	secrets := make([]string, 0, len(envelopes))
+	for _, env := range envelopes {
+		totalItems += len(env.Data)
+		if s := strings.TrimSpace(env.Secret); s != "" {
+			secrets = append(secrets, s)
+		}
 	}
-
-	if len(p.Data) == 0 {
-		writeJSON(w, http.StatusOK, map[string]any{
-			"received": true,
-			"reason":   "no data items",
-		})
+	if totalItems == 0 {
+		writeJSON(w, http.StatusOK, map[string]any{"received": true, "reason": "no data items"})
 		return
 	}
 
 	accID := ExtractAccountID(r)
-	if !h.ValidatePlatformToken(r.Context(), r, accID, "cakto", p.Secret) {
+	if !h.validateCaktoAuth(r, accID, raw, secrets) {
 		writeJSON(w, http.StatusUnauthorized, map[string]any{"reason": "invalid platform token"})
 		return
 	}
 
-	deepUID := util.ExtractUserIDDeep(raw)
-	results := make([]map[string]any, 0, len(p.Data))
-	highestStatus := http.StatusOK
-
 	pixelQuery := webhookPixelQuery(r)
-	for i := range p.Data {
-		item := &p.Data[i]
-		body, status := h.processCaktoItem(r.Context(), item, topEventName, pixelQuery, accID, deepUID, raw)
-		body["index"] = i
-		results = append(results, body)
-		if status > highestStatus {
-			highestStatus = status
+	results := make([]map[string]any, 0, totalItems)
+	highestStatus := http.StatusOK
+	lastEvent := ""
+	idx := 0
+
+	for _, env := range envelopes {
+		if env.Event != "" {
+			lastEvent = env.Event
+		}
+		topEvent := resolveCaktoTopEvent(env.Event)
+		shared := collectCaktoSharedAttribution(env.Data)
+		for i := range env.Data {
+			item := &env.Data[i]
+			itemRaw := raw
+			if len(item.RawItem) > 0 {
+				itemRaw = item.RawItem
+			}
+			body, status := h.processCaktoItem(r.Context(), item, topEvent, pixelQuery, accID, shared, totalItems == 1, itemRaw)
+			body["index"] = idx
+			idx++
+			results = append(results, body)
+			if status > highestStatus {
+				highestStatus = status
+			}
 		}
 	}
 
 	writeJSON(w, highestStatus, map[string]any{
 		"received":  true,
 		"processed": len(results),
-		"event":     p.Event,
+		"event":     lastEvent,
 		"results":   results,
 	})
 }
 
-func (h *Webhooks) processCaktoItem(ctx context.Context, item *caktoItem, topEventName string, pixelQuery string, accountID int64, deepUID string, raw []byte) (map[string]any, int) {
-	st := strings.ToLower(item.Status)
-	eventName := topEventName
-	if strings.TrimSpace(item.ChargedbackAt) != "" {
-		eventName = domain.EventChargeback
+func (h *Webhooks) validateCaktoAuth(r *http.Request, accID int64, raw []byte, secrets []string) bool {
+	sigHeader := stripCaktoSigPrefix(r.Header.Get("X-Cakto-Signature"))
+	tsHeader := strings.TrimSpace(r.Header.Get("X-Cakto-Timestamp"))
+	signedPayload := raw
+	if sigHeader != "" && tsHeader != "" {
+		signedPayload = append([]byte(tsHeader+"."), raw...)
 	}
-	if eventName == "" {
-		if st == "paid" || st == "approved" {
-			eventName = domain.EventPurchase
-		} else {
-			eventName = detectRefundOrChargeback(st)
+	return h.validateHMACOrToken(r.Context(), r, accID, "cakto", signedPayload, sigHeader, "", secrets...)
+}
+
+func resolveCaktoTopEvent(rawEvent string) string {
+	switch strings.ToLower(strings.TrimSpace(rawEvent)) {
+	case "purchase_approved", "pedido_aprovado", "approved", "subscription_renewed":
+		return domain.EventPurchase
+	case "pix_gerado", "boleto_gerado", "picpay_gerado", "openfinance_nubank_gerado":
+		return domain.EventAddPaymentInfo
+	case "purchase_refused", "checkout_abandonment", "subscription_canceled":
+		return ""
+	default:
+		return detectRefundOrChargeback(rawEvent)
+	}
+}
+
+func resolveCaktoItemEvent(item *caktoItem, topEvent string) string {
+	if strings.TrimSpace(item.ChargedbackAt) != "" {
+		return domain.EventChargeback
+	}
+	st := strings.ToLower(strings.TrimSpace(item.Status))
+	if rev := detectRefundOrChargeback(st); rev != "" {
+		return rev
+	}
+	if st == "refused" || st == "canceled" || st == "cancelled" || st == "expired" {
+		return ""
+	}
+	if st == "waiting_payment" || st == "pending" {
+		return domain.EventAddPaymentInfo
+	}
+	if topEvent != "" {
+		return topEvent
+	}
+	if st == "paid" || st == "approved" {
+		return domain.EventPurchase
+	}
+	return ""
+}
+
+func collectCaktoSharedAttribution(items []caktoItem) map[string]caktoSharedAttribution {
+	m := make(map[string]caktoSharedAttribution)
+	for i := range items {
+		it := &items[i]
+		uid := extractCaktoItemExternalID(it)
+		fbc, fbp := strings.TrimSpace(it.FBC), strings.TrimSpace(it.FBP)
+		if uid == "" && fbc == "" && fbp == "" {
+			continue
+		}
+		attr := caktoSharedAttribution{ExternalID: uid, FBC: fbc, FBP: fbp}
+		for _, k := range caktoShareKeys(it) {
+			if _, exists := m[k]; !exists {
+				m[k] = attr
+			}
 		}
 	}
+	return m
+}
+
+func caktoShareKeys(it *caktoItem) []string {
+	keys := make([]string, 0, 3)
+	if id := strings.TrimSpace(it.ID); id != "" {
+		keys = append(keys, "ord:"+id)
+	}
+	if po := anyString(it.ParentOrder); po != "" {
+		keys = append(keys, "ord:"+po)
+	}
+	if em := util.NormalizeEmail(it.Customer.Email); em != "" {
+		keys = append(keys, "em:"+em)
+	}
+	return keys
+}
+
+func extractCaktoItemExternalID(item *caktoItem) string {
+	uid := util.ExtractUserIDFromAny(
+		item.UTMSource, item.UTMTerm, item.UTMContent,
+		item.UTMMedium, item.UTMCampaign, item.SCK, item.SRC,
+	)
+	if uid != "" {
+		return uid
+	}
+	if len(item.RawItem) > 0 {
+		return util.ExtractUserIDDeep(item.RawItem)
+	}
+	return ""
+}
+
+func (h *Webhooks) processCaktoItem(
+	ctx context.Context,
+	item *caktoItem,
+	topEvent, pixelQuery string,
+	accountID int64,
+	shared map[string]caktoSharedAttribution,
+	isSingleItem bool,
+	raw []byte,
+) (map[string]any, int) {
+	eventName := resolveCaktoItemEvent(item, topEvent)
 	if eventName == "" {
-		return map[string]any{
-			"received": true,
-			"queued":   false,
-			"reason":   "status ignorado: " + item.Status,
-		}, http.StatusOK
+		return map[string]any{"received": true, "queued": false, "reason": "status ignorado: " + item.Status}, http.StatusOK
 	}
 
 	first, last := util.SplitFullName(item.Customer.Name)
-
-	value := item.BaseAmount
+	value := util.ParseMoneyAny(item.BaseAmount)
 	if value == 0 {
-		value = item.Amount
+		value = util.ParseMoneyAny(item.Amount)
 	}
 	if value == 0 {
-		value = item.Offer.Price
+		value = util.ParseMoneyAny(item.Offer.Price)
+	}
+
+	extID := extractCaktoItemExternalID(item)
+	fbc, fbp := strings.TrimSpace(item.FBC), strings.TrimSpace(item.FBP)
+	if extID == "" || fbc == "" || fbp == "" {
+		for _, k := range caktoShareKeys(item) {
+			if attr, ok := shared[k]; ok {
+				extID, fbc, fbp = util.FirstNonEmpty(extID, attr.ExternalID), util.FirstNonEmpty(fbc, attr.FBC), util.FirstNonEmpty(fbp, attr.FBP)
+			}
+		}
+	}
+	if extID == "" && isSingleItem {
+		extID = util.ExtractUserIDDeep(raw)
 	}
 
 	offerType := strings.ToLower(strings.TrimSpace(util.FirstNonEmpty(item.OfferType, item.Type)))
 	in := purchaseInput{
-		GatewayName: "cakto",
-		EventName:   eventName,
-		ExternalID: util.FirstNonEmpty(
-			util.ExtractUserIDFromAny(
-				item.UTMSource, item.UTMTerm, item.UTMContent,
-				item.UTMMedium, item.UTMCampaign,
-				item.SCK, item.SRC,
-			),
-			deepUID,
-		),
-		OrderID:       item.ID,
-		Value:         value,
-		Currency:      util.FirstNonEmpty(item.Currency, item.Offer.Currency, "BRL"),
-		FirstName:     first,
-		LastName:      last,
-		Email:         item.Customer.Email,
-		Phone:         item.Customer.Phone,
-		FBC:           strings.TrimSpace(item.FBC),
-		FBP:           strings.TrimSpace(item.FBP),
-		ProductID:     util.FirstNonEmpty(anyString(item.Product.ID), item.Offer.ID),
-		ProductName:   util.FirstNonEmpty(item.Product.Name, item.Offer.Name),
-		IsOrderBump:   offerType == "order_bump" || offerType == "orderbump",
-		IsUpsell:      offerType == "upsell",
-		OfferType:     offerType,
-		AccountID:     accountID,
-		PixelQuery:    pixelQuery,
-		RawPayload:    raw,
-		RefundReason:  strings.TrimSpace(item.RefundReason),
+		GatewayName: "cakto", EventName: eventName, ExternalID: extID, OrderID: item.ID,
+		Value: value, Currency: util.FirstNonEmpty(item.Currency, item.Offer.Currency, "BRL"),
+		FirstName: first, LastName: last, Email: item.Customer.Email, Phone: item.Customer.Phone,
+		FBC: fbc, FBP: fbp,
+		ProductID: util.FirstNonEmpty(anyString(item.Product.ID), item.Offer.ID),
+		ProductName: util.FirstNonEmpty(item.Product.Name, item.Offer.Name),
+		IsOrderBump: offerType == "order_bump" || offerType == "orderbump", IsUpsell: offerType == "upsell", OfferType: offerType,
+		UTMSource: util.FirstNonEmpty(strings.TrimSpace(item.UTMSource), strings.TrimSpace(item.SRC)),
+		UTMMedium: strings.TrimSpace(item.UTMMedium), UTMCampaign: strings.TrimSpace(item.UTMCampaign),
+		UTMContent: strings.TrimSpace(item.UTMContent), UTMTerm: strings.TrimSpace(item.UTMTerm),
+		AccountID: accountID, PixelQuery: pixelQuery, AlsoSearchByEmail: true, RawPayload: raw,
+		RefundReason: strings.TrimSpace(item.RefundReason),
 		RefundedAtISO: util.FirstNonEmpty(strings.TrimSpace(item.ChargedbackAt), strings.TrimSpace(item.RefundedAt)),
+	}
+	if addr := item.Customer.Address; addr != nil {
+		in.City, in.State = strings.TrimSpace(addr.City), strings.TrimSpace(addr.State)
+		in.PostalCode, in.Country = strings.TrimSpace(addr.Zipcode), strings.TrimSpace(addr.Country)
 	}
 	return h.enqueueGenericPurchase(ctx, in, fromPurchaseInput(in))
 }

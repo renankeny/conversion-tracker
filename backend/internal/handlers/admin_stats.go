@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/cache"
@@ -89,5 +90,28 @@ func (h *AdminStats) GeoByEvent(w http.ResponseWriter, r *http.Request) {
 	ttl := dashboardCacheTTL(f.To, 60*time.Second, 10*time.Minute)
 	writeDashboardCachedJSON(w, r, h.qcache, f.AccountID, "stats_geo_event", ttl, "geo by event stats error", func(ctx context.Context) (any, error) {
 		return h.repo.GeoDistributionByEvent(ctx, f, eventName)
+	})
+}
+
+// Refunds GET /admin/stats/refunds?from=&to=&pixel=&traffic_source=&limit=
+func (h *AdminStats) Refunds(w http.ResponseWriter, r *http.Request) {
+	f, err := parseStatsFilter(r)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	limit := 100
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, perr := strconv.Atoi(v); perr == nil && n > 0 && n <= 200 {
+			limit = n
+		}
+	}
+	ttl := dashboardCacheTTL(f.To, 30*time.Second, 5*time.Minute)
+	writeDashboardCachedJSON(w, r, h.qcache, f.AccountID, "stats_refunds", ttl, "refunds stats error", func(ctx context.Context) (any, error) {
+		items, lerr := h.repo.ListPeriodRefunds(ctx, f, limit)
+		if lerr != nil {
+			return nil, lerr
+		}
+		return map[string]any{"data": items, "total": len(items)}, nil
 	})
 }

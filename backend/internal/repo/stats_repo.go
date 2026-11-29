@@ -47,10 +47,12 @@ type Overview struct {
 	EventTotals    map[string]int64      `json:"event_totals"`
 	PerDay         []DailyBucket         `json:"per_day"`
 	TotalEvents    int64                 `json:"total_events"`
-	TotalRevenue   float64               `json:"total_revenue"`
-	RefundCount    int64                 `json:"refund_count"`
-	RefundAmount   float64               `json:"refund_amount"`
-	NetRevenue     float64               `json:"net_revenue"`
+	TotalRevenue     float64               `json:"total_revenue"`
+	RefundCount      int64                 `json:"refund_count"`
+	RefundAmount     float64               `json:"refund_amount"`
+	ChargebackCount  int64                 `json:"chargeback_count"`
+	ChargebackAmount float64               `json:"chargeback_amount"`
+	NetRevenue       float64               `json:"net_revenue"`
 	TrackedUsers   int64                 `json:"tracked_users"`
 	TrafficQuality TrafficQualityStats   `json:"traffic_quality"`
 	SourceBreakdown SourceBreakdown      `json:"source_breakdown"`
@@ -190,7 +192,8 @@ func (s *StatsRepo) populateBaseEventStats(ctx context.Context, f StatsFilter, o
 	}
 	rows.Close()
 
-	eventQuery := "SELECT CASE WHEN e.event_name IN ('Lead', 'LeadSubmitted', 'QualifiedLead') THEN 'Lead' ELSE e.event_name END, COUNT(DISTINCT e.pixel_name || ':' || e.event_id) FROM " + fromTable + joinClause + " " + where + " GROUP BY 1 ORDER BY 2 DESC"
+	notRefundedPurchase := "(e.event_name <> 'Purchase' OR " + purchaseNotRefundedSQL("e") + ")"
+	eventQuery := "SELECT CASE WHEN e.event_name IN ('Lead', 'LeadSubmitted', 'QualifiedLead') THEN 'Lead' ELSE e.event_name END, COUNT(DISTINCT e.pixel_name || ':' || e.event_id) FROM " + fromTable + joinClause + " " + where + " AND " + notRefundedPurchase + " GROUP BY 1 ORDER BY 2 DESC"
 	rows, err = s.pool.Query(ctx, eventQuery, args...)
 	if err != nil {
 		return err
@@ -234,7 +237,7 @@ func (s *StatsRepo) populateBaseEventStats(ctx context.Context, f StatsFilter, o
 		SELECT COALESCE(SUM(max_value), 0)
 		FROM (
 			SELECT MAX(e.purchase_value) AS max_value
-			FROM ` + fromTable + joinClause + ` ` + where + ` AND e.event_name = 'Purchase' AND e.status = 'sent'
+			FROM ` + fromTable + joinClause + ` ` + where + ` AND e.event_name = 'Purchase' AND e.status = 'sent' AND ` + purchaseNotRefundedSQL("e") + `
 			GROUP BY e.event_id, e.pixel_name
 		) t
 	`

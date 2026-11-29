@@ -848,7 +848,7 @@
   function setButtonsURLs() {
     var rawKey = TF_CONFIG.product_checkout || "";
     var checkoutKeys = rawKey ? rawKey.split(",").map(function (k) { return k.trim().toLowerCase(); }).filter(Boolean) : [];
-    var builtInDomains = ["onixpayments.com.br", "onixpay.com.br"];
+    var builtInDomains = ["onixpayments.com.br", "onixpay.com.br", "pay.hotmart.com", "pay.kiwify.com.br"];
     for (var d = 0; d < builtInDomains.length; d++) {
       if (checkoutKeys.indexOf(builtInDomains[d]) === -1) checkoutKeys.push(builtInDomains[d]);
     }
@@ -913,11 +913,14 @@
             if (existing) sourceVal = existing;
           }
 
-          if (origin === "utm_source") {
+          var isHotmartLink = /(^|\.)hotmart\.com$/i.test(url.hostname || "");
+          var effectiveOrigin = (origin === "utm_source" && isHotmartLink) ? "xcod" : origin;
+
+          if (effectiveOrigin === "utm_source") {
             url.searchParams.set("utm_source", sourceVal + marker);
           } else {
             url.searchParams.set("utm_source", sourceVal);
-            url.searchParams.set(origin, sourceVal + marker);
+            url.searchParams.set(effectiveOrigin, sourceVal + marker);
           }
 
           if (effective.utm_medium) url.searchParams.set("utm_medium", effective.utm_medium);

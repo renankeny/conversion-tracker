@@ -68,8 +68,9 @@ type sendRequest struct {
 	ContentType    string   `json:"content_type"`
 	ContentTypeAlt string   `json:"contentType"`
 	OrderID        string   `json:"order_id"`
-	OrderIDAlt   string   `json:"orderId"`
-	EventID      string   `json:"eventId"`
+	OrderIDAlt     string   `json:"orderId"`
+	NumItems       *int     `json:"num_items,omitempty"`
+	EventID        string   `json:"eventId"`
 	Price        *float64 `json:"price"`
 	Currency     string   `json:"currency"`
 	URL          string   `json:"URL"`

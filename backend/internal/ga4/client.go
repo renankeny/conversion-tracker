@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
@@ -83,15 +84,8 @@ func (c *Client) SendEvents(ctx context.Context, apiSecret, measurementID string
 		params["transaction_id"] = input.EventID
 	}
 
-	if input.ContentID != "" || input.ContentName != "" {
-		item := map[string]any{}
-		if input.ContentID != "" {
-			item["item_id"] = input.ContentID
-		}
-		if input.ContentName != "" {
-			item["item_name"] = input.ContentName
-		}
-		params["items"] = []map[string]any{item}
+	if items := buildGA4Items(input); len(items) > 0 {
+		params["items"] = items
 	}
 
 	payload := Payload{
@@ -150,4 +144,49 @@ func (c *Client) SendEvents(ctx context.Context, apiSecret, measurementID string
 		RequestBody: requestBody,
 		Err:         fmt.Errorf("ga4 returned status %d", resp.StatusCode),
 	}
+}
+
+func buildGA4Items(input *domain.SendEventInput) []map[string]any {
+	if input == nil || (strings.TrimSpace(input.ContentID) == "" && strings.TrimSpace(input.ContentName) == "") {
+		return nil
+	}
+	ids := splitTrimCSV(input.ContentID)
+	names := splitTrimCSV(input.ContentName)
+	count := len(ids)
+	if len(names) > count {
+		count = len(names)
+	}
+	items := make([]map[string]any, 0, count)
+	for i := 0; i < count; i++ {
+		item := map[string]any{}
+		if i < len(ids) && ids[i] != "" {
+			item["item_id"] = ids[i]
+		}
+		if i < len(names) && names[i] != "" {
+			item["item_name"] = names[i]
+		} else if len(names) == 1 && names[0] != "" {
+			item["item_name"] = names[0]
+		}
+		if count == 1 && input.NumItems != nil && *input.NumItems > 0 {
+			item["quantity"] = *input.NumItems
+		}
+		if len(item) > 0 {
+			items = append(items, item)
+		}
+	}
+	return items
+}
+
+func splitTrimCSV(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		if t := strings.TrimSpace(p); t != "" {
+			out = append(out, t)
+		}
+	}
+	return out
 }

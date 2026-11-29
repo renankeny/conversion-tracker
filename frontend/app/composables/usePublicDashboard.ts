@@ -7,6 +7,7 @@ import type {
   CounterSummaryResponse,
   DashboardConfig,
   DashboardHeatmap,
+  DashboardRefundItem,
   GoogleKeywordInsight,
   GroupedEventsResponse,
   MonthlyGoalMetrics,
@@ -91,6 +92,11 @@ export const usePublicDashboard = (token: string) => {
   const revenue = (f: PublicDashboardFilters, signal?: AbortSignal) =>
     api.publicGet<{
       total_revenue: number
+      refund_count?: number
+      refund_amount?: number
+      chargeback_count?: number
+      chargeback_amount?: number
+      net_revenue?: number
       traffic_quality?: TrafficQualityStats
       source_breakdown?: SourceBreakdown
       panel_audit?: PanelAudit
@@ -102,11 +108,17 @@ export const usePublicDashboard = (token: string) => {
       { signal },
     )
 
+  const refunds = (f: PublicDashboardFilters & { limit?: number }, signal?: AbortSignal) =>
+    api.publicGet<{ data: DashboardRefundItem[]; total: number }>(
+      `${base}/refunds${buildPublicQuery({ from: f.from, to: f.to, traffic_source: f.traffic_source, limit: f.limit ? String(f.limit) : undefined })}`,
+      { signal },
+    )
+
   const trackableLinks = (f: { from: string; to: string }, signal?: AbortSignal) =>
     api.publicGet<TrackableLinksOverview>(
       `${base}/trackable-links${buildPublicQuery({ from: f.from, to: f.to })}`,
       { signal },
     )
 
-  return { meta, adsSummary, metaCreatives, googleKeywords, summary, series, geo, geoByEvent, purchases, revenue, trackableLinks }
+  return { meta, adsSummary, metaCreatives, googleKeywords, summary, series, geo, geoByEvent, purchases, revenue, refunds, trackableLinks }
 }

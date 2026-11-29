@@ -54,6 +54,9 @@ func TestTrackerTemplate_RendersValidJSAndFixes(t *testing.T) {
 		"resolveButtonPrice",
 		"observeDOM",
 		"link.href = newHref",
+		"pay.hotmart.com",
+		"pay.kiwify.com.br",
+		"isHotmartLink",
 		`"123456","789012"`,
 		`"TT111","TT222"`,
 	} {

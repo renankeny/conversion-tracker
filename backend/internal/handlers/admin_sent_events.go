@@ -63,6 +63,7 @@ func parseListFilter(r *http.Request) (repo.ListFilter, error) {
 		IncludeLTV:         q.Get("include_ltv") == "true",
 		IncludeBuyer:       q.Get("include_buyer") == "true" || q.Get("include_ltv") == "true",
 		IncludeUserContext: q.Get("include_user_context") == "true",
+		ExcludeRefunded:    q.Get("exclude_refunded") == "true",
 		TrafficSource:      strings.TrimSpace(q.Get("traffic_source")),
 	}
 	scope := TenantFromContext(r.Context())

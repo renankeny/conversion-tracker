@@ -1,0 +1,368 @@
+/* Shopify Customer Events (Custom Pixel) v1.0
+ * Pixel: {{.PixelName}} | Generated at: {{.GeneratedAt}}
+ * Cole em: Configurações -> Eventos do cliente -> Adicionar pixel personalizado
+ */
+(function () {
+  const CFG = {{.ShopifyConfigJSON}};
+  const PIXEL = {{.PixelNameJSON}};
+  const API_URL = {{.APIURLJSON}};
+  const JCT = "application/json";
+  const now = () => Date.now();
+  const rnd = (m) => Math.floor(Math.random() * m);
+
+  function genId() {
+    const c = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
+    let id = "";
+    const cr = typeof crypto !== "undefined" ? crypto : null;
+    const b = cr && cr.getRandomValues ? cr.getRandomValues(new Uint8Array(10)) : null;
+    for (let i = 0; i < 10; i++) id += c.charAt(b ? b[i] % 36 : rnd(36));
+    return (/[A-Z]/.test(id) && /\d/.test(id)) ? id : ("A9" + id.slice(2));
+  }
+
+  function cleanPhone(raw) {
+    if (!raw) return "";
+    let s = String(raw).trim();
+    const plus = s.charAt(0) === "+";
+    let d = s.replace(/\D+/g, "");
+    if (d.indexOf("00") === 0) d = d.slice(2);
+    if (d.length < 8) return "";
+    if (!plus) {
+      if ((d.length === 11 || d.length === 12) && d.charAt(0) === "0") d = d.slice(1);
+      if (d.length === 10 || d.length === 11) d = "55" + d;
+    }
+    return d.length >= 10 && d.length <= 15 ? d : "";
+  }
+
+  function parsePrice(raw) {
+    if (typeof raw === "number") return isFinite(raw) && raw > 0 ? raw : 0;
+    const n = parseFloat(String(raw || "").replace(",", "."));
+    return isFinite(n) && n > 0 ? n : 0;
+  }
+
+  async function getCk(name) {
+    try { return (await browser.cookie.get(name)) || ""; } catch (e) { return ""; }
+  }
+  async function setCk(name, value, days) {
+    if (!value) return;
+    try {
+      const d = new Date();
+      d.setDate(d.getDate() + (days || 90));
+      await browser.cookie.set(`${name}=${encodeURIComponent(value)}; expires=${d.toUTCString()}; path=/; SameSite=Lax`);
+    } catch (e) {}
+  }
+  async function getLS(k) {
+    try { return (await browser.localStorage.getItem(k)) || ""; } catch (e) { return ""; }
+  }
+  async function setLS(k, v) {
+    if (v === undefined || v === null) return;
+    try { await browser.localStorage.setItem(k, String(v)); } catch (e) {}
+  }
+  async function getSS(k) {
+    try { return (await browser.sessionStorage.getItem(k)) || ""; } catch (e) { return ""; }
+  }
+  async function setSS(k, v) {
+    try { await browser.sessionStorage.setItem(k, String(v)); } catch (e) {}
+  }
+  async function saveP(k, v, days) {
+    if (!v) return;
+    await setCk(k, v, days || 90);
+    await setLS(k, v);
+  }
+  async function getP(k) {
+    return (await getCk(k)) || (await getLS(k)) || "";
+  }
+
+  async function getUD() {
+    try {
+      const raw = await getP("__userData");
+      if (raw) {
+        const u = JSON.parse(raw);
+        if (u && typeof u === "object") return u;
+      }
+    } catch (e) {}
+    const uid = await getP("tf_uid");
+    return uid ? { userId: uid } : {};
+  }
+
+  async function saveUD(u) {
+    if (!u || typeof u !== "object") return;
+    await saveP("__userData", JSON.stringify(u), 365);
+    if (u.userId) await saveP("tf_uid", u.userId, 365);
+  }
+
+  async function ensureIdentity(qp) {
+    const u = await getUD();
+    const qUid = qp.get("_tf_uid");
+    if (qUid && /^[A-Za-z0-9_-]{6,64}$/.test(qUid)) u.userId = qUid;
+    if (!u.userId) u.userId = genId();
+    if (!u.id_wpp) u.id_wpp = genId();
+    await saveUD(u);
+    return u;
+  }
+
+  async function resolveTracking(href, referrer) {
+    let qp;
+    try { qp = new URL(href).searchParams; } catch (e) { qp = new URLSearchParams(); }
+    const u = await ensureIdentity(qp);
+
+    const sec = Math.floor(now() / 1000);
+    let fbp = qp.get("_tf_fbp") || (await getP("_fbp"));
+    if (!fbp) { fbp = `fb.1.${now()}.${rnd(9999999999)}`; }
+    await saveP("_fbp", fbp, 90);
+
+    const fbclid = qp.get("fbclid");
+    let fbc = qp.get("_tf_fbc") || (await getP("_fbc"));
+    if (fbclid) {
+      let ts = (await getP("_tf_fbclid")) === fbclid ? (await getP("_tf_fbclid_ts")) : "";
+      if (!/^\d+$/.test(ts || "")) ts = String(now());
+      await saveP("_tf_fbclid", fbclid, 90);
+      await saveP("_tf_fbclid_ts", ts, 90);
+      if (!fbc || fbc.indexOf(fbclid) === -1) fbc = `fb.1.${ts}.${fbclid}`;
+      await saveP("_fbc", fbc, 90);
+    } else if (!fbc) {
+      const sf = await getP("_tf_fbclid");
+      if (sf) {
+        const st = (await getP("_tf_fbclid_ts")) || String(now());
+        fbc = `fb.1.${st}.${sf}`;
+        await saveP("_fbc", fbc, 90);
+      }
+    }
+
+    const gclid = qp.get("gclid") || (await getP("_gclid"));
+    const wbraid = qp.get("wbraid") || (await getP("_wbraid"));
+    const gbraid = qp.get("gbraid") || (await getP("_gbraid"));
+    const ttclid = qp.get("ttclid") || (await getP("_ttclid"));
+    if (qp.get("gclid")) await saveP("_gclid", qp.get("gclid"), 90);
+    if (qp.get("wbraid")) await saveP("_wbraid", qp.get("wbraid"), 90);
+    if (qp.get("gbraid")) await saveP("_gbraid", qp.get("gbraid"), 90);
+    if (qp.get("ttclid")) await saveP("_ttclid", qp.get("ttclid"), 90);
+    const ttpRaw = (await getCk("_ttp")) || (await getLS("_tf_ttp"));
+    const ttp = ttpRaw && !/^01[0-9A-Z]{24}_\.tt\.1\.\d{13}$/.test(ttpRaw) ? ttpRaw : "";
+    if (ttp) await setLS("_tf_ttp", ttp);
+
+    let ga = await getP("_ga");
+    if (!ga) { ga = `GA1.1.${rnd(2147483647)}.${sec}`; await saveP("_ga", ga, 730); }
+    const gp = ga.split(".");
+    const ga4ClientId = gp.length >= 4 ? `${gp[2]}.${gp[3]}` : "";
+    let ga4SessionId = await getSS("_tf_ga4_sid");
+    if (!ga4SessionId) { ga4SessionId = String(sec); await setSS("_tf_ga4_sid", ga4SessionId); }
+
+    let savedUtm = {};
+    try { savedUtm = JSON.parse((await getP("_tf_utm")) || "{}") || {}; } catch (e) {}
+    const utms = {};
+    let hasNewUtm = false;
+    for (const k of ["source", "medium", "campaign", "content", "term"]) {
+      const key = "utm_" + k;
+      const v = qp.get(key) || (k === "campaign" ? qp.get("utm_id") : "") || "";
+      if (v) hasNewUtm = true;
+      utms[key] = v || savedUtm[key] || undefined;
+    }
+    if (!utms.utm_source) {
+      const ref = String(referrer || "").toLowerCase();
+      if (gclid || wbraid || gbraid) { utms.utm_source = "google"; utms.utm_medium = utms.utm_medium || "cpc"; hasNewUtm = true; }
+      else if (fbclid || fbc) { utms.utm_source = "facebook"; utms.utm_medium = utms.utm_medium || "paid"; hasNewUtm = true; }
+      else if (ttclid) { utms.utm_source = "tiktok"; utms.utm_medium = utms.utm_medium || "paid"; hasNewUtm = true; }
+      else if (ref.indexOf("instagram.com") > -1) { utms.utm_source = "instagram"; utms.utm_medium = utms.utm_medium || "social"; hasNewUtm = true; }
+      else if (ref.indexOf("facebook.com") > -1) { utms.utm_source = "facebook"; utms.utm_medium = utms.utm_medium || "social"; hasNewUtm = true; }
+      else if (ref.indexOf("google.") > -1) { utms.utm_source = "google"; utms.utm_medium = utms.utm_medium || "organic"; hasNewUtm = true; }
+    }
+    if (hasNewUtm) await saveP("_tf_utm", JSON.stringify(utms), 90);
+
+    return { u, fbp, fbc, gclid, wbraid, gbraid, ttclid, ttp, ga4ClientId, ga4SessionId, utms };
+  }
+
+  async function mergeCheckoutPII(checkout) {
+    if (!checkout || typeof checkout !== "object") return;
+    const u = await getUD();
+    const addr = checkout.shippingAddress || checkout.billingAddress || {};
+    let changed = false;
+    const em = String(checkout.email || "").trim().toLowerCase();
+    if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em) && u.email !== em) { u.email = em; changed = true; }
+    const ph = cleanPhone(checkout.phone || addr.phone || "");
+    if (ph && u.phone !== ph) { u.phone = ph; changed = true; }
+    const fn = String(addr.firstName || "").trim().toLowerCase();
+    if (fn.length >= 2 && u.first_name !== fn) { u.first_name = fn; changed = true; }
+    const ln = String(addr.lastName || "").trim().toLowerCase();
+    if (ln.length >= 2 && u.last_name !== ln) { u.last_name = ln; changed = true; }
+    const zp = String(addr.zip || "").replace(/\D+/g, "");
+    if (zp.length >= 5 && zp.length <= 10 && u.postal_code !== zp) { u.postal_code = zp; changed = true; }
+    if (changed) await saveUD(u);
+    return changed;
+  }
+
+  function extractCheckoutItems(checkout) {
+    const items = (checkout && checkout.lineItems) || [];
+    const ids = [], names = [];
+    let qtySum = 0, calcVal = 0;
+    for (const it of items) {
+      if (!it) continue;
+      const v = it.variant || {};
+      const prod = v.product || {};
+      const id = prod.id || v.id || it.id || "";
+      const nm = prod.title || it.title || "";
+      if (id) ids.push(String(id));
+      if (nm) names.push(String(nm));
+      const q = Number(it.quantity || 1) || 1;
+      qtySum += q;
+      const unit = parsePrice((v.price && v.price.amount) || (it.finalLinePrice && it.finalLinePrice.amount));
+      calcVal += unit * (v.price && v.price.amount ? q : 1);
+    }
+    const total = parsePrice((checkout && checkout.totalPrice && checkout.totalPrice.amount) || (checkout && checkout.subtotalPrice && checkout.subtotalPrice.amount)) || calcVal;
+    const currency = (checkout && checkout.currencyCode) || (checkout && checkout.totalPrice && checkout.totalPrice.currencyCode) || CFG.product_currency || "BRL";
+    return { contentId: ids.join(","), contentName: names.join(","), value: total, currency, numItems: qtySum > 0 ? Math.round(qtySum) : undefined };
+  }
+
+  function isPendingPixOrBoleto(checkout) {
+    if (CFG.shopify_pix_as_pending === false) return false;
+    const txs = (checkout && checkout.transactions) || [];
+    if (!txs.length) return false;
+    let sawPending = false, sawCard = false;
+    for (const tx of txs) {
+      const gw = String(tx.gateway || "").toLowerCase();
+      const pmType = String((tx.paymentMethod && tx.paymentMethod.type) || "").toLowerCase();
+      const pmName = String((tx.paymentMethod && tx.paymentMethod.name) || "").toLowerCase();
+      const combined = `${gw} ${pmType} ${pmName}`;
+      if (/credit|card|debit|shop_pay|apple_pay|google_pay|paypal/i.test(combined)) sawCard = true;
+      if (/pix|boleto|bank_transfer|manual|offsite/i.test(combined)) sawPending = true;
+    }
+    return sawPending && !sawCard;
+  }
+
+  let initSent = false;
+  async function sendEvent(evName, shopifyEvent, data) {
+    data = data || {};
+    const doc = (shopifyEvent && shopifyEvent.context && shopifyEvent.context.document) || (typeof init !== "undefined" && init.context && init.context.document) || {};
+    const href = (doc.location && doc.location.href) || "";
+    const referrer = doc.referrer || "";
+    const tr = await resolveTracking(href, referrer);
+
+    const orderId = String(data.orderId || "");
+    const val = parsePrice(data.value);
+    if (evName !== "Init" && evName !== "UpdateUserData") {
+      const fpKey = `_tf_fp_${evName}_${orderId || data.contentId || ""}_${val}`;
+      const last = await getSS(fpKey);
+      if (last && now() - parseInt(last, 10) < 10000) return;
+      await setSS(fpKey, String(now()));
+    }
+
+    const eventId = data.eventId ? String(data.eventId) : (evName === "Purchase" && orderId ? orderId : genId());
+    const payload = Object.assign({
+      eventType: evName,
+      userId: tr.u.userId,
+      id_wpp: tr.u.id_wpp,
+      pixelName: PIXEL,
+      contentId: data.contentId || "",
+      content_name: data.contentName || undefined,
+      content_type: "product",
+      eventId,
+      order_id: orderId || undefined,
+      num_items: data.numItems || undefined,
+      URL: href || undefined,
+      referrer: referrer || undefined,
+      price: val > 0 ? val : undefined,
+      currency: data.currency || CFG.product_currency || "BRL",
+      fbc: tr.fbc || undefined,
+      fbp: tr.fbp || undefined,
+      gclid: tr.gclid || undefined,
+      wbraid: tr.wbraid || undefined,
+      gbraid: tr.gbraid || undefined,
+      ttclid: tr.ttclid || undefined,
+      ttp: tr.ttp || undefined,
+      ga4_client_id: tr.ga4ClientId || undefined,
+      ga4_session_id: tr.ga4SessionId || undefined,
+      first_name: tr.u.first_name || undefined,
+      last_name: tr.u.last_name || undefined,
+      email: tr.u.email || undefined,
+      phone: tr.u.phone || undefined,
+      postal_code: tr.u.postal_code || undefined
+    }, tr.utms);
+
+    try {
+      await fetch(`${API_URL}/events/collect`, {
+        method: "POST",
+        credentials: "omit",
+        keepalive: true,
+        headers: { "Content-Type": JCT },
+        body: JSON.stringify(payload)
+      });
+    } catch (e) {}
+  }
+
+  analytics.subscribe("page_viewed", async (ev) => {
+    if (!initSent) { initSent = true; await sendEvent("Init", ev, {}); }
+    await sendEvent("PageView", ev, {});
+  });
+
+  analytics.subscribe("product_viewed", async (ev) => {
+    const pv = ev && ev.data && ev.data.productVariant;
+    if (!pv) return;
+    const prod = pv.product || {};
+    await sendEvent("ViewContent", ev, {
+      contentId: String(prod.id || pv.id || ""),
+      contentName: prod.title || pv.title || "",
+      value: parsePrice(pv.price && pv.price.amount),
+      currency: (pv.price && pv.price.currencyCode) || CFG.product_currency || "BRL",
+      numItems: 1
+    });
+  });
+
+  analytics.subscribe("product_added_to_cart", async (ev) => {
+    const cl = ev && ev.data && ev.data.cartLine;
+    if (!cl) return;
+    const m = cl.merchandise || {}, prod = m.product || {};
+    const qty = Number(cl.quantity || 1) || 1;
+    const val = parsePrice((cl.cost && cl.cost.totalAmount && cl.cost.totalAmount.amount) || (m.price && m.price.amount) * qty);
+    await sendEvent("AddToCart", ev, {
+      contentId: String(prod.id || m.id || ""),
+      contentName: prod.title || m.title || "",
+      value: val,
+      currency: (cl.cost && cl.cost.totalAmount && cl.cost.totalAmount.currencyCode) || (m.price && m.price.currencyCode) || CFG.product_currency || "BRL",
+      numItems: qty
+    });
+  });
+
+  analytics.subscribe("checkout_started", async (ev) => {
+    const ck = ev && ev.data && ev.data.checkout;
+    if (!ck) return;
+    await mergeCheckoutPII(ck);
+    await sendEvent("InitiateCheckout", ev, extractCheckoutItems(ck));
+  });
+
+  analytics.subscribe("checkout_contact_info_submitted", async (ev) => {
+    const ck = ev && ev.data && ev.data.checkout;
+    if (ck && (await mergeCheckoutPII(ck))) await sendEvent("UpdateUserData", ev, {});
+  });
+
+  analytics.subscribe("checkout_address_info_submitted", async (ev) => {
+    const ck = ev && ev.data && ev.data.checkout;
+    if (ck && (await mergeCheckoutPII(ck))) await sendEvent("UpdateUserData", ev, {});
+  });
+
+  analytics.subscribe("checkout_shipping_info_submitted", async (ev) => {
+    const ck = ev && ev.data && ev.data.checkout;
+    if (!ck) return;
+    await mergeCheckoutPII(ck);
+    await sendEvent("AddShippingInfo", ev, extractCheckoutItems(ck));
+  });
+
+  analytics.subscribe("payment_info_submitted", async (ev) => {
+    const ck = ev && ev.data && ev.data.checkout;
+    if (!ck) return;
+    await mergeCheckoutPII(ck);
+    await sendEvent("AddPaymentInfo", ev, extractCheckoutItems(ck));
+  });
+
+  analytics.subscribe("checkout_completed", async (ev) => {
+    const ck = ev && ev.data && ev.data.checkout;
+    if (!ck) return;
+    await mergeCheckoutPII(ck);
+    const items = extractCheckoutItems(ck);
+    const orderId = String((ck.order && ck.order.id) || ck.token || "");
+    if (!items.value) return;
+    const pendingPix = isPendingPixOrBoleto(ck);
+    await sendEvent(pendingPix ? "AddPaymentInfo" : "Purchase", ev, Object.assign({}, items, {
+      orderId,
+      eventId: orderId ? (pendingPix ? `shopify_pix_${orderId}` : orderId) : undefined
+    }));
+  });
+})();

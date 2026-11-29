@@ -2,10 +2,59 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
+	"strings"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/util"
 )
+
+type originalSaleMeta struct {
+	OrderID     string
+	ContentID   string
+	ContentName string
+	ContentType string
+	SourceURL   string
+	NumItems    *int
+}
+
+func (h *AdminSalesConfirmation) loadOriginalSaleMeta(ctx context.Context, accountID int64, eventID string) originalSaleMeta {
+	meta := originalSaleMeta{OrderID: extractOrderIDFromEventID(eventID)}
+	if h.sentEventsRepo == nil || eventID == "" {
+		return meta
+	}
+	inputs, err := h.sentEventsRepo.FindInputsByEventIDs(ctx, accountID, []string{eventID})
+	if err != nil || len(inputs) == 0 {
+		return meta
+	}
+	raw := inputs[eventID]
+	if len(raw) == 0 {
+		return meta
+	}
+	var orig domain.SendEventInput
+	if err := json.Unmarshal(raw, &orig); err != nil {
+		return meta
+	}
+	if orig.OrderID != "" {
+		meta.OrderID = strings.TrimSpace(orig.OrderID)
+	}
+	meta.ContentID = strings.TrimSpace(orig.ContentID)
+	meta.ContentName = strings.TrimSpace(orig.ContentName)
+	meta.ContentType = strings.TrimSpace(orig.ContentType)
+	meta.SourceURL = strings.TrimSpace(orig.SourceURL)
+	meta.NumItems = orig.NumItems
+	return meta
+}
+
+func extractOrderIDFromEventID(eventID string) string {
+	id := strings.TrimSpace(eventID)
+	for _, prefix := range []string{"pur_tray_pix_", "tray_pix_", "pur_nuvem_pix_", "nuvem_pix_", "pur_shopify_pix_", "shopify_pix_", "pur_addpaymentinfo:", "addpaymentinfo:"} {
+		if strings.HasPrefix(id, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(id, prefix))
+		}
+	}
+	return ""
+}
 
 func (h *AdminSalesConfirmation) resolveConfirmationAttribution(
 	ctx context.Context,

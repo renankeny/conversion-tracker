@@ -21,6 +21,7 @@ func registerPublicDashboardRoutes(r chi.Router, h routeHandlers, rlPublicDash f
 				r.Get("/geo", h.publicDashboard.Geo)
 				r.Get("/geo-by-event", h.publicDashboard.GeoByEvent)
 				r.Get("/purchases", h.publicDashboard.Purchases)
+				r.Get("/refunds", h.publicDashboard.Refunds)
 				r.Get("/revenue", h.publicDashboard.Revenue)
 				r.Get("/trackable-links", h.publicDashboard.TrackableLinks)
 

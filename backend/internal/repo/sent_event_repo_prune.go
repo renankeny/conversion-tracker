@@ -154,15 +154,28 @@ func (r *SentEventRepo) ListSalesForConfirmation(ctx context.Context, accountID 
 		  AND e.status <> 'contested'
 		  AND ($1 = 0 OR e.account_id = $1)
 		  AND ($2 = '' OR e.pixel_name = $2)
+		  AND (
+			e.event_name = 'Purchase'
+			OR (COALESCE(e.purchase_value, 0) > 0 AND (
+				COALESCE(e.input_json->>'order_id', '') <> ''
+				OR e.event_id LIKE 'tray_pix_%' OR e.event_id LIKE 'nuvem_pix_%'
+				OR e.event_id LIKE 'shopify_pix_%' OR e.event_id LIKE 'addpaymentinfo:%'
+			))
+		  )
 		  AND NOT (
 			e.event_name = 'AddPaymentInfo'
 			AND EXISTS (
 				SELECT 1 FROM sent_events p
-				WHERE p.account_id = e.account_id
-				  AND p.event_id = 'pur_' || e.event_id
-				  AND p.pixel_name = e.pixel_name
-				  AND p.event_name = 'Purchase'
-				  AND p.status <> 'contested'
+				WHERE p.account_id = e.account_id AND p.pixel_name = e.pixel_name
+				  AND p.event_name = 'Purchase' AND p.status <> 'contested'
+				  AND (
+					p.event_id = 'pur_' || e.event_id
+					OR e.event_id = 'tray_pix_' || p.event_id
+					OR e.event_id = 'nuvem_pix_' || p.event_id
+					OR e.event_id = 'shopify_pix_' || p.event_id
+					OR e.event_id = 'addpaymentinfo:' || p.event_id
+					OR (COALESCE(e.input_json->>'order_id', '') <> '' AND p.input_json->>'order_id' = e.input_json->>'order_id')
+				  )
 			)
 		  )
 	`

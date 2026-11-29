@@ -1,0 +1,614 @@
+/* Tray Ecommerce Tracker v2.2
+ * Pixel: {{.PixelName}} | Generated at: {{.GeneratedAt}}
+ */
+(function () {
+  var W = window, D = document, N = navigator, L = W.location, OA = Object.assign, U = void 0;
+  var CFG = {{.TrayConfigJSON}};
+  var PIXEL = {{.PixelNameJSON}};
+  var META_IDS = {{.MetaPixelIDsJSON}};
+  var TT_IDS = {{.TiktokPixelIDsJSON}};
+  var GA4_ID = {{.GA4MeasurementIDJSON}};
+  var FALLBACK_API = {{.APIURLJSON}};
+
+  W.__tf_trackers = W.__tf_trackers || {};
+  if (W.__tf_trackers[PIXEL]) return;
+  W.__tf_trackers[PIXEL] = W.__tf_tracker_loaded = true;
+  W.__tf_version = "2.2-tray";
+
+  var EV_PV = "PageView", EV_VC = "ViewContent", EV_ATC = "AddToCart", EV_IC = "InitiateCheckout";
+  var EV_ASI = "AddShippingInfo", EV_API = "AddPaymentInfo", EV_PUR = "Purchase", EV_LEAD = "Lead";
+  var EV_INIT = "Init", EV_UPD = "UpdateUserData";
+  var PROD = "product", JCT = "application/json", S_UD = "__userData";
+  var PII_KEYS = "first_name,last_name,email,phone,postal_code".split(",");
+  var now = function () { return Date.now(); };
+  var rnd = function (m) { return Math.floor(Math.random() * m); };
+
+  var API_URL = (function () {
+    try {
+      var me = D.currentScript;
+      if (me && me.src && me.src.indexOf("/api/v1/tray-tracker") > -1) return new URL(me.src).origin + "/api/v1";
+    } catch (e) {}
+    return FALLBACK_API;
+  })();
+
+  // === Cookies, Storage & Helpers ========================================
+  var rootDomain = (function () {
+    try {
+      var h = L.hostname;
+      if (!h || h === "localhost" || /^(?:\d{1,3}\.){3}\d{1,3}$/.test(h)) return "";
+      for (var pts = h.split("."), i = pts.length - 2; i >= 0; i--) {
+        var dm = "." + pts.slice(i).join(".");
+        D.cookie = "__tf_dt=1; domain=" + dm + "; path=/;";
+        if (D.cookie.indexOf("__tf_dt=1") > -1) {
+          D.cookie = "__tf_dt=; domain=" + dm + "; max-age=0; path=/;";
+          return dm;
+        }
+      }
+    } catch (e) {}
+    return "";
+  })();
+
+  function getCk(n) {
+    var m = ("; " + (D.cookie || "")).split("; " + n + "=");
+    if (m.length < 2) return null;
+    var v = m.pop().split(";")[0];
+    try { return decodeURIComponent(v); } catch (e) { return v; }
+  }
+
+  function setCk(n, v, days) {
+    var d = new Date(); d.setDate(d.getDate() + (days || 365));
+    D.cookie = n + "=" + encodeURIComponent(v) + "; expires=" + d.toUTCString() + "; path=/; SameSite=Lax"
+      + (rootDomain ? "; domain=" + rootDomain : "") + (L.protocol === "https:" ? "; Secure" : "");
+  }
+
+  function stg(s, k, v) { try { var o = W[s + "Storage"]; return v === U ? o.getItem(k) : o.setItem(k, v); } catch (e) { return null; } }
+  function getLS(k) { return stg("local", k); }
+  function setLS(k, v) { stg("local", k, v); }
+  function getSS(k) { try { return JSON.parse(stg("session", k) || "0") || null; } catch (e) { return null; } }
+  function setSS(k, v) { try { stg("session", k, JSON.stringify(v)); } catch (e) {} }
+  function saveP(k, v, days) { if (v) { setCk(k, v, days || 90); setLS(k, v); } }
+  function getP(k) { return getCk(k) || getLS(k) || null; }
+  function getQP() { return new URLSearchParams(L.search); }
+  function getOrSave(qp, p, k) { var v = qp.get(p); if (v) { saveP(k, v, 90); return v; } return getP(k); }
+
+  function genId() {
+    var c = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789", cr = W.crypto || W.msCrypto, id = "";
+    var b = cr && cr.getRandomValues ? cr.getRandomValues(new Uint8Array(10)) : null;
+    for (var i = 0; i < 10; i++) id += c.charAt(b ? b[i] % 36 : rnd(36));
+    return (/[A-Z]/.test(id) && /\d/.test(id)) ? id : ("A9" + id.slice(2));
+  }
+
+  function phoneE164(raw) {
+    if (!raw) return "";
+    var s = String(raw).trim(), plus = s.charAt(0) === "+", d = s.replace(/\D+/g, "");
+    if (d.length < 8) return "";
+    if (!plus) {
+      if ((d.length === 11 || d.length === 12) && d.charAt(0) === "0") d = d.slice(1);
+      if (d.length === 10 || d.length === 11) d = "55" + d;
+    }
+    return d.length >= 10 && d.length <= 15 ? "+" + d : "";
+  }
+  function cleanPhone(raw) { var e = phoneE164(raw); return e ? e.slice(1) : ""; }
+
+  function parsePrice(raw) {
+    if (typeof raw === "number") return isFinite(raw) && raw > 0 ? raw : 0;
+    if (!raw || typeof raw !== "string") return 0;
+    var s = raw.replace(/[^\d.,-]/g, ""), lc = s.lastIndexOf(","), ld = s.lastIndexOf(".");
+    if (lc > -1 && ld > -1) s = lc > ld ? s.replace(/\./g, "").replace(",", ".") : s.replace(/,/g, "");
+    else if (lc > -1) s = s.replace(",", ".");
+    var n = parseFloat(s);
+    return isFinite(n) && n > 0 ? n : 0;
+  }
+
+  function firstPrice(list) {
+    for (var i = 0; i < list.length; i++) { var n = parsePrice(list[i]); if (n > 0) return n; }
+    return 0;
+  }
+
+  function getUD() {
+    try { var u = JSON.parse(getP(S_UD) || "0"); if (u && (u.userId || u.id_wpp)) return u; } catch (e) {}
+    var uid = getP("tf_uid");
+    return uid ? { userId: uid } : {};
+  }
+
+  function saveUD(obj) {
+    if (!obj || typeof obj !== "object") return;
+    try { saveP(S_UD, JSON.stringify(obj), 365); if (obj.userId) saveP("tf_uid", obj.userId, 365); } catch (e) {}
+  }
+
+  // Unifica validação/normalização de PII (inputs, DataLayer e Thank You)
+  function mergePII(w, src) {
+    var u = false, em = src.email, ph = src.phone, nm = src.name, z = src.zip;
+    if (typeof em === "string" && em.indexOf("*") === -1) {
+      var e2 = em.trim().toLowerCase();
+      if (/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e2) && w.email !== e2) { w.email = e2; u = true; }
+    }
+    if (typeof ph === "string" && ph.indexOf("*") === -1) {
+      var p2 = cleanPhone(ph);
+      if (p2 && w.phone !== p2) { w.phone = p2; u = true; }
+    }
+    if (typeof nm === "string" && nm.indexOf("*") === -1) {
+      var pts = nm.trim().split(/\s+/);
+      if (pts[0] && pts[0].length >= 2 && !/^\d+$/.test(pts[0])) {
+        var fn = pts[0].toLowerCase(), ln = pts.length > 1 ? pts[pts.length - 1].toLowerCase() : "";
+        if (w.first_name !== fn) { w.first_name = fn; u = true; }
+        if (ln && w.last_name !== ln) { w.last_name = ln; u = true; }
+      }
+    }
+    if (typeof z === "string") {
+      var z2 = z.replace(/\D/g, "");
+      if (z2.length >= 5 && z2.length <= 10 && w.postal_code !== z2) { w.postal_code = z2; u = true; }
+    }
+    if (u) { saveUD(w); refreshPixels(lastInit); }
+    return u;
+  }
+
+  // === Cross-domain inbound hydration ====================================
+  (function () {
+    try {
+      var qp = getQP(), uid = qp.get("_tf_uid"), fbc = qp.get("_tf_fbc"), fbp = qp.get("_tf_fbp");
+      if (uid && /^[A-Za-z0-9_-]{6,64}$/.test(uid)) { var u = getUD(); u.userId = uid; saveUD(u); }
+      if (fbc && fbc.indexOf("fb.") === 0) saveP("_fbc", fbc, 90);
+      if (fbp && fbp.indexOf("fb.") === 0) saveP("_fbp", fbp, 90);
+    } catch (e) {}
+  })();
+
+  // === Click IDs, Cookies & UTMs =========================================
+  function getGoogle() {
+    var sec = Math.floor(now() / 1000), qp = getQP(), out = { wbraid: getOrSave(qp, "wbraid", "_wbraid") };
+    if (!getP("_gcl_au")) saveP("_gcl_au", "1.1." + (rnd(1e9) + 1e8) + "." + sec, 90);
+    var pairs = [["gclid", "_gclid", "_gcl_aw"], ["gbraid", "_gbraid", "_gcl_gb"]];
+    for (var i = 0; i < 2; i++) {
+      var p = pairs[i], v = qp.get(p[0]);
+      if (v) {
+        saveP(p[1], v, 90);
+        if ((getCk(p[2]) || "").indexOf(v) === -1) saveP(p[2], "GCL." + sec + "." + v, 90);
+      } else if (!(v = getP(p[1]))) {
+        var ck = getP(p[2]) || (!i && getCk("_gcl_dc")), sp = ck && ck.split(".");
+        if (sp && sp.length >= 3) { v = sp.slice(2).join("."); saveP(p[1], v, 90); }
+      }
+      out[p[0]] = v;
+    }
+    return out;
+  }
+
+  function validTtp(v) { return v && !/^01[0-9A-Z]{24}_\.tt\.1\.\d{13}$/.test(v) ? v : null; }
+  function getTikTok() {
+    var c = validTtp(getCk("_ttp"));
+    if (c) setLS("_tf_ttp", c);
+    return { ttclid: getOrSave(getQP(), "ttclid", "_ttclid"), ttp: c || validTtp(getLS("_tf_ttp")) };
+  }
+
+  function getGA4() {
+    var ga = getP("_ga"), sec = String(Math.floor(now() / 1000));
+    if (!ga) { ga = "GA1.1." + rnd(2147483647) + "." + sec; saveP("_ga", ga, 730); }
+    else if (!getCk("_ga")) setCk("_ga", ga, 730);
+    var gp = ga.split("."), m = (D.cookie || "").match(/(?:^|;\s*)_ga_[^=]+=[^.]+\.[^.]+\.([^.;]+)/), sid = m ? m[1] : "";
+    if (!sid) { sid = stg("session", "_tf_ga4_sid") || sec; stg("session", "_tf_ga4_sid", sid); }
+    return { ga4_client_id: gp.length >= 4 ? gp[2] + "." + gp[3] : "", ga4_session_id: sid };
+  }
+
+  function ensureMeta() {
+    var fbp = getP("_fbp");
+    if (!fbp) { fbp = "fb.1." + now() + "." + rnd(9999999999); saveP("_fbp", fbp, 90); }
+    else if (!getCk("_fbp")) setCk("_fbp", fbp, 90);
+    var fbclid = getQP().get("fbclid"), fbc = getP("_fbc");
+    if (fbclid) {
+      var ts = getP("_tf_fbclid") === fbclid ? getP("_tf_fbclid_ts") : "";
+      if (!ts && fbc && fbc.indexOf(fbclid) > -1) { var fp = fbc.split("."); if (fp.length >= 4 && /^\d+$/.test(fp[2])) ts = fp[2]; }
+      if (!/^\d+$/.test(ts || "")) ts = String(now());
+      saveP("_tf_fbclid", fbclid, 90); saveP("_tf_fbclid_ts", ts, 90);
+      if (!fbc || fbc.indexOf(fbclid) === -1) fbc = "fb.1." + ts + "." + fbclid;
+      saveP("_fbc", fbc, 90);
+    } else if (!fbc) {
+      var sf = getP("_tf_fbclid");
+      if (sf) {
+        var st = getP("_tf_fbclid_ts") || String(now());
+        saveP("_tf_fbclid_ts", st, 90); fbc = "fb.1." + st + "." + sf; saveP("_fbc", fbc, 90);
+      }
+    }
+    return { fbp: fbp, fbc: fbc };
+  }
+
+  function getUTMs(meta, goog, tt) {
+    var qp = getQP(), saved = {}, eff = {}, hasNew = 0;
+    try { saved = JSON.parse(getP("_tf_utm") || "{}") || {}; } catch (e) {}
+    var uFb = qp.get("fbclid"), uG = qp.get("gclid") || qp.get("wbraid") || qp.get("gbraid") || qp.get("gad_source"), uTt = qp.get("ttclid");
+    var ks = "source,medium,campaign,content,term".split(",");
+    for (var i = 0; i < 5; i++) {
+      var k = "utm_" + ks[i], v = qp.get(k) || (i === 2 ? qp.get("utm_id") : U);
+      if (v) hasNew = 1;
+      eff[k] = v || saved[k] || U;
+    }
+    var paid = "paid", fbS = "facebook", gS = "google", cpc = "cpc";
+    if (!qp.get("utm_source")) {
+      var inf = uG ? [gS, cpc] : uFb ? [fbS, paid] : uTt ? ["tiktok", paid] : 0;
+      if (inf) { eff.utm_source = inf[0]; if (!qp.get("utm_medium")) eff.utm_medium = inf[1]; hasNew = 1; }
+    }
+    if (hasNew) saveP("_tf_utm", JSON.stringify(eff), 90);
+    if (!eff.utm_source) {
+      var ref = (D.referrer || "").toLowerCase();
+      var fb = (uFb || getP("_tf_fbclid") || (meta && meta.fbc)) ? [fbS, paid]
+        : (goog && (goog.gclid || goog.wbraid || goog.gbraid)) ? [gS, cpc]
+        : (tt && tt.ttclid) ? ["tiktok", paid]
+        : ref.indexOf("instagram.com") > -1 ? ["instagram", "social"]
+        : ref.indexOf("facebook.com") > -1 ? [fbS, "social"]
+        : ref.indexOf("google.") > -1 ? [gS, "organic"] : 0;
+      if (fb) { eff.utm_source = fb[0]; if (!eff.utm_medium) eff.utm_medium = fb[1]; saveP("_tf_utm", JSON.stringify(eff), 90); }
+    }
+    return eff;
+  }
+
+  // === State & Pixels ====================================================
+  var uInit = getUD(), userId = uInit.userId || getP("tf_uid") || genId();
+  uInit.userId = userId;
+  if (!uInit.id_wpp) uInit.id_wpp = genId();
+  saveUD(uInit);
+  var idWpp = uInit.id_wpp, clientUD = {}, lastInit = {}, initFbq = {}, sentOnce = {}, dedupOnce = {};
+  dedupOnce[EV_PV] = dedupOnce[EV_LEAD] = dedupOnce[EV_IC] = dedupOnce[EV_ASI] = dedupOnce[EV_API] = 1;
+  var ttSupported = "|" + [EV_VC, EV_ATC, EV_IC, EV_ASI, EV_API, EV_PUR, EV_LEAD, "AddToWishlist", "CompleteRegistration", "Contact"].join("|") + "|";
+
+  function loadJs(src) {
+    var sc = D.createElement("script"), f = D.getElementsByTagName("script")[0];
+    sc.async = 1; sc.onerror = function () {}; sc.src = src;
+    if (f && f.parentNode) f.parentNode.insertBefore(sc, f); else (D.head || D.documentElement).appendChild(sc);
+  }
+
+  function refreshPixels(init) {
+    init = init || lastInit || {};
+    var f = getUD();
+    if (META_IDS.length && W.fbq) {
+      var ud = {}, fbc = init.fbc || getP("_fbc"), fbp = init.fbp || getP("_fbp");
+      var map = [["city", "ct"], ["state", "st"], ["country", "country"], ["client_ip_address", "client_ip_address"], ["client_user_agent", "client_user_agent"]];
+      for (var m = 0; m < map.length; m++) if (init[map[m][0]]) ud[map[m][1]] = init[map[m][0]];
+      if (init.postal_code || f.postal_code) ud.zp = init.postal_code || f.postal_code;
+      if (fbc) ud.fbc = fbc;
+      if (fbp) ud.fbp = fbp;
+      if (userId) ud.external_id = userId;
+      if (f.first_name) ud.fn = f.first_name;
+      if (f.last_name) ud.ln = f.last_name;
+      if (f.email) ud.em = f.email;
+      if (f.phone) ud.ph = cleanPhone(f.phone) || f.phone;
+      clientUD = ud;
+      for (var i = 0; i < META_IDS.length; i++) {
+        var pid = META_IDS[i];
+        if (!initFbq[pid]) { initFbq[pid] = 1; W.fbq("init", pid, ud); }
+        else try { if (W.fbq.setUserProperties) W.fbq.setUserProperties(pid, ud); } catch (e) {}
+      }
+    }
+    if (TT_IDS.length && W.ttq) {
+      var idObj = {}, ph = phoneE164(f.phone);
+      if (f.email) idObj.email = String(f.email).trim().toLowerCase();
+      if (ph) idObj.phone_number = ph;
+      if (userId) idObj.external_id = String(userId).trim().toLowerCase();
+      try {
+        W.ttq.identify(idObj);
+        if (W.ttq.instance) for (var j = 0; j < TT_IDS.length; j++) W.ttq.instance(TT_IDS[j]).identify(idObj);
+      } catch (e) {}
+    }
+  }
+
+  function bootstrapPixels() {
+    if (META_IDS.length && !W.fbq) {
+      var n = W.fbq = function () { n.callMethod ? n.callMethod.apply(n, arguments) : n.queue.push(arguments); };
+      if (!W._fbq) W._fbq = n;
+      n.push = n; n.loaded = !0; n.version = "2.0"; n.queue = [];
+      loadJs("https://connect.facebook.net/en_US/fbevents.js");
+    }
+    if (TT_IDS.length) {
+      W.TiktokAnalyticsObject = "ttq";
+      var ttq = W.ttq = W.ttq || [];
+      if (!ttq.methods) {
+        ttq.methods = "page,track,identify,instances,debug,on,off,once,ready".split(",");
+        ttq.setAndDefer = function (o, m) { o[m] = function () { o.push([m].concat([].slice.call(arguments, 0))); }; };
+        for (var i = 0; i < ttq.methods.length; i++) ttq.setAndDefer(ttq, ttq.methods[i]);
+        ttq.instance = function (id) { for (var e = ttq._i[id] || [], j = 0; j < ttq.methods.length; j++) ttq.setAndDefer(e, ttq.methods[j]); return e; };
+        ttq.load = function (e, o) {
+          var r = "https://analytics.tiktok.com/i18n/pixel/events.js";
+          (ttq._i = ttq._i || {})[e] = []; ttq._i[e]._u = r;
+          (ttq._t = ttq._t || {})[e] = +new Date(); (ttq._o = ttq._o || {})[e] = o || {};
+          loadJs(r + "?sdkid=" + e + "&lib=ttq");
+        };
+      }
+      for (var p = 0; p < TT_IDS.length; p++) if (!(ttq._i && ttq._i[TT_IDS[p]]) && ttq.load) ttq.load(TT_IDS[p]);
+    }
+    if (GA4_ID) {
+      loadJs("https://www.googletagmanager.com/gtag/js?id=" + GA4_ID);
+      W.dataLayer = W.dataLayer || [];
+      if (!W.gtag) W.gtag = function () { W.dataLayer.push(arguments); };
+      W.gtag("js", new Date()); W.gtag("config", GA4_ID, { send_page_view: false });
+    }
+    refreshPixels({});
+  }
+
+  // === Anti-skimmer input capture ========================================
+  function handleInput(inp) {
+    if (!inp || !/^input$/i.test(inp.tagName || "")) return;
+    var t = (inp.type || "text").toLowerCase();
+    if (/^(password|hidden|submit|button)$/.test(t)) return;
+    var desc = ((inp.name || "") + " " + (inp.id || "") + " " + (inp.getAttribute("autocomplete") || "")).toLowerCase();
+    if (/card|cart[aã]o|cv[vc]|secur|exp|valid|titular|parcel|install|token|hash|bandeira|pan/i.test(desc)) return;
+    var v = (inp.value || "").trim(), patch = {};
+    if (!v || v.indexOf("*") > -1) return;
+    if (t === "email" || desc.indexOf("email") > -1) patch.email = v;
+    else if (t === "tel" || /cell|phone|tel|whatsapp/.test(desc)) patch.phone = v;
+    else if (/(customer|billing|buyer|full|nome)[_\[]*(name|nome|completo)/.test(desc) || (/(^|[\s_\[])(name|nome)([\s_\]]|$)/.test(desc) && !/user|prod|cupom|coupon|loja|street|rua|bairro|cit|cidad/.test(desc))) patch.name = v;
+    else if (/zip|cep|postal/.test(desc)) patch.zip = v;
+    else return;
+    mergePII(getUD(), patch);
+  }
+
+  function sendB(url, body) {
+    try { return !!(N && N.sendBeacon && N.sendBeacon(url, new Blob([body], { type: JCT }))); } catch (e) { return false; }
+  }
+
+  // === sendEvent =========================================================
+  function sendEvent(ev, data) {
+    data = data || {};
+    var orderId = String(data.orderId || data.order_id || "");
+    if (dedupOnce[ev] && !(ev === EV_API && orderId)) {
+      if (sentOnce[ev]) return Promise.resolve();
+      sentOnce[ev] = 1;
+    }
+    var val = parsePrice(data.value !== U ? data.value : data.price), isInt = ev === EV_INIT || ev === EV_UPD;
+    if (!isInt) {
+      var sk = "_tf_fp_" + ev + "_" + (orderId || data.contentId || "") + "_" + val;
+      var last = stg("session", sk);
+      if (last && now() - parseInt(last, 10) < 10000) return Promise.resolve();
+      stg("session", sk, String(now()));
+    }
+
+    var evId = data.eventId ? String(data.eventId) : (ev === EV_PUR && orderId ? orderId : genId());
+    if (CFG.auto_form_scraping && (ev === EV_LEAD || ev === EV_IC || ev === EV_ASI || ev === EV_API || ev === EV_PUR)) {
+      try { var ls = D.querySelectorAll("input"); for (var i = 0; i < ls.length; i++) handleInput(ls[i]); } catch (e) {}
+    }
+
+    var cid = data.contentId || "", cname = data.contentName || PIXEL;
+    var curr = data.currency || CFG.product_currency || "BRL";
+    var numItems = typeof data.numItems === "number" && data.numItems > 0 ? data.numItems : U;
+
+    if (W.fbq && !isInt) {
+      var fbCD = { content_name: cname, content_type: PROD };
+      if (cid) fbCD.content_ids = cid.split(",");
+      if (ev !== EV_PV && val > 0) { fbCD.value = val; fbCD.currency = curr; }
+      if (orderId) fbCD.order_id = orderId;
+      if (numItems) fbCD.num_items = numItems;
+      W.fbq(ev === EV_ASI ? "trackCustom" : "track", ev, fbCD, { eventID: evId });
+    }
+    if (W.ttq && ev === EV_PV) {
+      try { W.ttq.page({ event_id: evId }); } catch (e) {}
+    } else if (W.ttq && ttSupported.indexOf("|" + ev + "|") > -1) {
+      var c0 = cid ? cid.split(",")[0] : PIXEL;
+      var it = { content_id: c0, content_type: PROD, content_name: cname, quantity: numItems || 1 };
+      var tp = { content_id: c0, content_type: PROD, content_name: cname, contents: [it] };
+      if (ev !== EV_PV && val > 0) { it.price = val; tp.value = val; tp.currency = curr; }
+      if (orderId) tp.order_id = orderId;
+      try { W.ttq.track(ev, tp, { event_id: evId }); } catch (e) {}
+    }
+
+    var meta = ensureMeta(), goog = getGoogle(), tt = getTikTok(), utms = getUTMs(meta, goog, tt), ga4 = getGA4(), f = getUD();
+    var p = OA({
+      eventType: ev, userId: userId, id_wpp: f.id_wpp || idWpp, pixelName: PIXEL,
+      contentId: cid, content_name: data.contentName || U, content_type: PROD,
+      eventId: evId, order_id: orderId || U, num_items: numItems,
+      URL: L.href, referrer: D.referrer || U, webdriver: !!N.webdriver,
+      price: val > 0 ? val : U, currency: curr,
+      fbc: data.fbc || clientUD.fbc || meta.fbc || U, fbp: data.fbp || clientUD.fbp || meta.fbp || U
+    }, goog, tt, ga4, utms);
+    for (var k = 0; k < PII_KEYS.length; k++) p[PII_KEYS[k]] = data[PII_KEYS[k]] || f[PII_KEYS[k]] || U;
+
+    var body = JSON.stringify(p), url = API_URL + "/events/collect";
+    if (data.__useBeacon && ev !== EV_INIT && sendB(url, body)) return Promise.resolve(null);
+    return fetch(url, { method: "POST", credentials: "omit", keepalive: true, headers: { "Content-Type": JCT }, body: body })
+      .then(function (r) { return ev === EV_INIT ? r.json() : null; })
+      .catch(function () { if (ev !== EV_INIT) sendB(url, body); return null; });
+  }
+
+  // === Tray DataLayer handling ===========================================
+  function findPII(obj, csv) {
+    var ks = csv.split(","), dl = W.dataLayer || [];
+    for (var i = 0; i < ks.length; i++) if (obj && obj[ks[i]]) return obj[ks[i]];
+    for (var j = dl.length - 1; j >= 0; j--) if (dl[j] && typeof dl[j] === "object") {
+      for (var k = 0; k < ks.length; k++) if (dl[j][ks[k]]) return dl[j][ks[k]];
+    }
+  }
+
+  function scrapeThankYou(w) {
+    try {
+      var gc = W.Customer || W.customer || (W.tray && W.tray.customer), patch = {};
+      if (gc && typeof gc === "object") {
+        if (!w.first_name && gc.name) patch.name = String(gc.name);
+        if (!w.phone && (gc.cellphone || gc.phone)) patch.phone = String(gc.cellphone || gc.phone);
+        if (!w.email && gc.email) patch.email = String(gc.email);
+      }
+      if (!w.first_name && !patch.name) {
+        var el = D.querySelector("h1,h2,h3,.page-title,.order-greeting,.box-sucesso,.order-confirmed");
+        var m = el && (el.innerText || el.textContent || "").trim().match(/(?:olá|obrigad[oa]|parabéns|recebemos seu pedido)[,\s]+([a-zA-ZÀ-ÿ]{2,}(?:\s+[a-zA-ZÀ-ÿ]{2,})*)/i);
+        if (m && m[1] && !/tray|pedido|compra|cliente|loja/i.test(m[1])) patch.name = m[1];
+      }
+      mergePII(w, patch);
+    } catch (e) {}
+  }
+
+  var lastProd = null, lastCart = getSS("_tf_tc"), lastOrder = getSS("_tf_to"), pixPending = CFG.tray_pix_as_pending !== false;
+
+  function handleDL(obj) {
+    if (!obj || typeof obj !== "object" || obj.ecommerce === null) return;
+    var evl = String(obj.event || "").toLowerCase(), pc = String(obj.pageCategory || "");
+    if ((!evl && !pc) || evl === "gaevent" || (evl.indexOf("gtm.") === 0 && !(evl === "gtm.dom" && pc === "Produto"))) return;
+
+    var eco = (obj.ecommerce && typeof obj.ecommerce === "object") ? obj.ecommerce : {};
+    var em = (obj.eventModel && typeof obj.eventModel === "object") ? obj.eventModel : {};
+    var af = eco.checkout && eco.checkout.actionField, paf = eco.purchase && eco.purchase.actionField;
+    var step = af && af.step !== U ? (parseInt(af.step, 10) || 0) : 0;
+    var payOpt = String((af && af.option) || (paf && paf.option) || eco.payment_type || em.payment_type || obj.paymentMethod || obj.payment_method || obj.formaPagamento || "");
+    var EC = "EasyCheckout_", isPaid = evl.indexOf("payment_confirmed") > -1 || pc.indexOf("PaymentConfirmation") > -1;
+    var isPlaced = evl === "purchase" || evl === "easycheckout_orderplaced" || (!evl && pc === EC + "OrderPlaced");
+
+    var evType = isPaid ? EV_PUR
+      : isPlaced ? ((pixPending && /pix|boleto/i.test(payOpt)) ? EV_API : EV_PUR)
+      : evl === "checkout" ? (step >= 5 ? EV_API : (step === 3 || step === 4) ? EV_ASI : EV_IC)
+      : (evl === "add_payment_info" || (!evl && pc === EC + "Payment")) ? EV_API
+      : evl === "add_shipping_info" ? EV_ASI
+      : (evl === "begin_checkout" || (!evl && pc === EC + "Identification")) ? EV_IC
+      : (evl === "add_to_cart" || evl === "cart") ? EV_ATC
+      : (evl === "view_item" || ((evl === "gtm.dom" || !evl) && pc === "Produto")) ? EV_VC
+      : (evl === "page_view" || evl === "pageview") ? EV_PV : "";
+    if (!evType) return;
+
+    var w = getUD(), demo = findPII(obj, "visitorDemographicInfo") || {};
+    mergePII(w, {
+      email: findPII(obj, "email,customerEmail,visitorEmail"),
+      phone: findPII(obj, "phone,customerPhone,visitorPhone,customerCellphone,cellphone"),
+      name: findPII(obj, "customerName,visitorName,nameCustomer"),
+      zip: (demo && demo.zipCode) || findPII(obj, "zipCode")
+    });
+    if ((evType === EV_PUR || (evType === EV_API && isPlaced)) && (!w.first_name || !w.phone)) scrapeThankYou(w);
+
+    var items = eco.items || (eco.purchase && eco.purchase.products) || (eco.checkout && eco.checkout.products) || em.items || obj.listSku || [];
+    var cIds = [], cNames = [], calcVal = 0, qtySum = 0;
+    for (var i = 0; i < items.length; i++) {
+      var itm = items[i]; if (!itm || typeof itm !== "object") continue;
+      var id = itm.item_id || itm.id || itm.idSku || "", nm = itm.item_name || itm.name || itm.nameSku || "";
+      if (id) cIds.push(String(id));
+      if (nm) cNames.push(String(nm));
+      var q = parseFloat(itm.quantity || 1) || 1;
+      qtySum += q; calcVal += parsePrice(itm.price) * q;
+    }
+    if (!cIds.length && obj.idProduct) { cIds.push(String(obj.idProduct)); if (obj.nameProduct) cNames.push(String(obj.nameProduct)); qtySum = 1; }
+
+    var val = firstPrice([eco.value, paf && paf.revenue, em.value, obj.priceSell, obj.price, obj.transactionTotal, obj.totalValue]) || calcVal;
+    var curr = eco.currency || em.currency || obj.currency || CFG.product_currency || "BRL";
+    var txId = String(eco.transaction_id || (paf && paf.id) || em.transaction_id || obj.transactionId || obj.idOrder || "");
+    if (isPaid && lastOrder) {
+      val = val || lastOrder.value || 0;
+      txId = txId || lastOrder.orderId || "";
+      if (!cIds.length && lastOrder.contentId) { cIds = [lastOrder.contentId]; cNames = [lastOrder.contentName || ""]; }
+      qtySum = qtySum || lastOrder.numItems || 0;
+    }
+
+    var ex = { contentId: cIds.join(","), contentName: cNames.join(","), price: val, value: val, currency: curr, numItems: qtySum > 0 ? Math.round(qtySum) : U };
+    var srcCart = lastCart || lastProd;
+    if ((evType === EV_ATC || evType === EV_IC || evType === EV_ASI || (evType === EV_API && !isPlaced)) && !ex.value && !ex.contentId && srcCart) ex = OA({}, srcCart);
+    if (txId && (evType === EV_PUR || (evType === EV_API && isPlaced))) {
+      ex.orderId = txId; ex.eventId = evType === EV_PUR ? txId : ("tray_pix_" + txId);
+    }
+    if ((evType === EV_VC || evType === EV_ATC) && (ex.value > 0 || ex.contentId)) lastProd = OA({}, ex);
+    if ((evType === EV_ATC || evType === EV_IC) && (ex.value > 0 || ex.contentId)) { lastCart = OA({}, ex); setSS("_tf_tc", lastCart); }
+    if (isPlaced && (txId || ex.value > 0)) { lastOrder = OA({}, ex, { orderId: txId }); setSS("_tf_to", lastOrder); }
+    if ((evType === EV_IC || evType === EV_ATC || evType === EV_VC) && !ex.value && !ex.contentId) return;
+    if (evType === EV_PUR && !ex.value) return;
+    sendEvent(evType, ex);
+  }
+
+  var seen = W.WeakSet ? new W.WeakSet() : null;
+  function processItem(it) {
+    if (!it || typeof it !== "object") return;
+    if (seen) { if (seen.has(it)) return; try { seen.add(it); } catch (e) {} }
+    else { if (it.__tf_p) return; try { it.__tf_p = 1; } catch (e) {} }
+    var norm = (it.event || it.pageCategory) ? it : (it.length >= 3 && it[0] === "event" && typeof it[1] === "string" && it[2] && typeof it[2] === "object" ? OA({}, it[2], { event: it[1] }) : null);
+    if (norm) try { handleDL(norm); } catch (e) {}
+  }
+
+  function ensureDLHook() {
+    W.dataLayer = W.dataLayer || [];
+    for (var i = 0; i < W.dataLayer.length; i++) processItem(W.dataLayer[i]);
+    var cur = W.dataLayer.push;
+    if (!cur || cur.__tf_hooked) return;
+    W.dataLayer.push = function () {
+      try { for (var j = 0; j < arguments.length; j++) processItem(arguments[j]); } catch (e) {}
+      return cur.apply(W.dataLayer, arguments);
+    };
+    W.dataLayer.push.__tf_hooked = true;
+  }
+
+  // === Cross-domain & WhatsApp links =====================================
+  function decorateLinks() {
+    var meta = ensureMeta(), goog = getGoogle(), tt = getTikTok(), utms = getUTMs(meta, goog, tt);
+    var host = L.hostname.toLowerCase(), links = D.querySelectorAll("a[href]");
+    var xd = [["_tf_uid", userId], ["_tf_fbc", meta.fbc], ["_tf_fbp", meta.fbp], ["gclid", goog.gclid], ["ttclid", tt.ttclid], ["utm_source", utms.utm_source], ["utm_campaign", utms.utm_campaign]];
+    for (var i = 0; i < links.length; i++) {
+      var a = links[i], href = a.href || "";
+      if (href.indexOf("http") !== 0) continue;
+      if (/wa\.me|api\.whatsapp|web\.whatsapp\.com/i.test(href)) {
+        if (CFG.whatsapp_protocol && !a.dataset.tfWp) {
+          try {
+            var wu = new URL(href), sp = wu.searchParams, msg = "Protocolo: " + userId, ct = sp.get("text") || "";
+            if (ct.indexOf(msg) === -1) { sp.set("text", ct ? ct + "\n" + msg : msg); a.href = wu.toString(); }
+            a.dataset.tfWp = "1";
+          } catch (e) {}
+        }
+        if (CFG.whatsapp_lead && !a.dataset.tfWl) {
+          a.addEventListener("click", function () { sendEvent(CFG.whatsapp_lead_event || EV_LEAD, { __useBeacon: true }); }, true);
+          a.dataset.tfWl = "1";
+        }
+      } else if (!a.dataset.tfXd && /checkout|easycheckout|commercesuite|traycheckout/i.test(href)) {
+        try {
+          var u = new URL(href), up = u.searchParams;
+          if (u.hostname.toLowerCase() !== host) {
+            for (var k = 0; k < xd.length; k++) if (xd[k][1] && !up.has(xd[k][0])) up.set(xd[k][0], xd[k][1]);
+            a.href = u.toString();
+          }
+          a.dataset.tfXd = "1";
+        } catch (e) {}
+      }
+    }
+  }
+
+  // === SPA route reset & Boot ============================================
+  var lastRoute = L.pathname;
+  function onRoute() {
+    ensureDLHook();
+    var cur = L.pathname;
+    if (cur === lastRoute) return;
+    lastRoute = cur;
+    sentOnce[EV_IC] = sentOnce[EV_ASI] = sentOnce[EV_API] = 0;
+  }
+  try {
+    if (W.history && W.history.pushState) {
+      var op = W.history.pushState;
+      W.history.pushState = function () { var r = op.apply(this, arguments); setTimeout(onRoute, 0); return r; };
+    }
+    W.addEventListener("popstate", onRoute);
+    W.addEventListener("hashchange", onRoute);
+  } catch (e) {}
+
+  var bm = ensureMeta();
+  getGoogle(); getTikTok(); getGA4();
+  if (bm.fbc) clientUD.fbc = bm.fbc;
+  if (bm.fbp) clientUD.fbp = bm.fbp;
+  bootstrapPixels();
+  ensureDLHook();
+  setInterval(ensureDLHook, 500);
+
+  var onIn = function (e) { try { handleInput(e.target); } catch (r) {} }, opt = { passive: true, capture: true };
+  D.addEventListener("focusout", onIn, opt);
+  D.addEventListener("change", onIn, opt);
+
+  var initDom = function () {
+    decorateLinks();
+    if (W.MutationObserver && D.body) {
+      var busy = 0;
+      new W.MutationObserver(function () { if (busy) return; busy = 1; try { decorateLinks(); } catch (e) {} busy = 0; }).observe(D.body, { childList: true, subtree: true });
+    }
+  };
+  if (D.body) initDom(); else D.addEventListener("DOMContentLoaded", initDom, { once: true });
+
+  sendEvent(EV_PV);
+  sendEvent(EV_INIT).then(function (d) { if (d) lastInit = d; refreshPixels(lastInit); }).catch(function () {});
+
+  var pending = (W.tf && W.tf.q) || [];
+  W.tf = function () {
+    var args = [].slice.call(arguments), cmd = args.shift();
+    if (cmd === "send" || cmd === "event") {
+      var ev = args[0], ex = args[1] || {};
+      if (ev && typeof ev === "object") { ex = ev; ev = ev.eventType || ev.event_name || ev.event || ""; }
+      if (typeof ev === "string" && ev) sendEvent(ev, ex);
+    } else if (cmd === "updateUser") {
+      var patch = args[0] || {}, cur = getUD();
+      for (var i = 0; i < PII_KEYS.length; i++) if (patch[PII_KEYS[i]]) cur[PII_KEYS[i]] = patch[PII_KEYS[i]];
+      saveUD(cur); refreshPixels(lastInit); sendEvent(EV_UPD, patch);
+    }
+  };
+  for (var qi = 0; qi < pending.length; qi++) W.tf.apply(null, pending[qi]);
+})();

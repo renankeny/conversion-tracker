@@ -2,16 +2,31 @@ package util
 
 import (
 	"encoding/json"
+	"net/url"
 	"regexp"
 	"strings"
 )
 
-// ExtractUserIDFromUTM lê o `userId` que o pixel.js insere no utm_source no
-// formato "<resto>|userId<ID>|<resto>". Retorna "" se não encontrar.
+func decodePipeMarkers(s string) string {
+	cur := s
+	for i := 0; i < 2 && strings.Contains(cur, "%"); i++ {
+		if decoded, err := url.PathUnescape(cur); err == nil && decoded != cur {
+			cur = decoded
+			continue
+		}
+		cur = strings.ReplaceAll(strings.ReplaceAll(cur, "%7C", "|"), "%7c", "|")
+		break
+	}
+	return cur
+}
+
+// ExtractUserIDFromUTM lê o `userId` que o pixel.js insere no utm_source/xcod no
+// formato "<resto>|userId<ID>|<resto>" (inclusive quando o pipe vem URL-encoded como %7C).
 func ExtractUserIDFromUTM(s string) string {
 	if s == "" {
 		return ""
 	}
+	s = decodePipeMarkers(s)
 	for _, part := range strings.Split(s, "|") {
 		part = strings.TrimSpace(part)
 		if v, ok := strings.CutPrefix(part, "userId"); ok && v != "" {
@@ -27,6 +42,7 @@ func ExtractUserIDFromUTM(s string) string {
 // StripUserIDFromUTM remove marcadores "|userId<ID>|" ou "|uid<ID>|" de um
 // valor UTM, preservando o nome limpo da fonte (ex: "facebook|userIdABC|" -> "facebook").
 func StripUserIDFromUTM(s string) string {
+	s = decodePipeMarkers(s)
 	if !strings.Contains(s, "|") {
 		return strings.TrimSpace(s)
 	}

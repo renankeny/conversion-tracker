@@ -44,6 +44,7 @@ export interface EventFilters {
   include_ltv?: boolean
   include_buyer?: boolean
   include_user_context?: boolean
+  exclude_refunded?: boolean
 }
 
 export interface EventsResponse {

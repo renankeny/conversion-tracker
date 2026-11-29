@@ -74,6 +74,7 @@ func registerS2SFastRoutes(r chi.Router, h routeHandlers) {
 	r.Group(func(r chi.Router) {
 		r.Use(RequireAPIScope(domain.APIScopeAnalytics))
 		r.Get("/admin/stats", h.adminStats.Overview)
+		r.Get("/admin/stats/refunds", h.adminStats.Refunds)
 		r.Get("/admin/stats/geo", h.adminStats.Geo)
 		r.Get("/admin/stats/geo-by-event", h.adminStats.GeoByEvent)
 		r.Get("/admin/counters/summary", h.adminCounters.Summary)

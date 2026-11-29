@@ -33,6 +33,12 @@ export interface TrackerConfig {
   form_mappings: FormMappings
   meta_init_pixel_id: string
   utm_origin_param: string
+  /** Quando true (padrão), Pix/Boleto gerado na Tray vai como AddPaymentInfo para Confirmação de Vendas. */
+  tray_pix_as_pending?: boolean
+  /** Quando true (padrão), Pix/Boleto gerado na Nuvemshop vai como AddPaymentInfo para Confirmação de Vendas. */
+  nuvemshop_pix_as_pending?: boolean
+  /** Quando true (padrão), Pix/Boleto gerado na Shopify vai como AddPaymentInfo para Confirmação de Vendas. */
+  shopify_pix_as_pending?: boolean
 }
 
 export type SalesGoalType = 'revenue' | 'count'

@@ -218,6 +218,7 @@ func (s *StatsRepo) populatePurchasesAudit(ctx context.Context, f StatsFilter, d
 			       BOOL_OR(COALESCE(` + extraFilter + `, FALSE)) AS matches_filter
 			FROM sent_events se LEFT JOIN tracked_users u ON se.external_id = u.external_id AND se.account_id = u.account_id
 			WHERE se.status <> 'contested' AND se.event_name = 'Purchase'
+			  AND ` + purchaseNotRefundedSQL("se") + `
 			  AND se.created_at >= $1 AND se.created_at < $2` + seScope + `
 			GROUP BY se.event_id
 		)

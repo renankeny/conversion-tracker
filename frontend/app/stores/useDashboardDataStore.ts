@@ -35,6 +35,10 @@ export const useDashboardDataStore = defineStore('dashboardData', () => {
   const recentPurchases = ref<GroupedEvent[]>([])
   const geoData = ref<GeoStat[]>([])
   const totalRevenue = ref(0)
+  const refundCount = ref(0)
+  const refundAmount = ref(0)
+  const chargebackCount = ref(0)
+  const chargebackAmount = ref(0)
   const monthlyGoal = ref<MonthlyGoalMetrics | null>(null)
   const trackableLinks = ref<TrackableLinksOverview | null>(null)
 
@@ -67,6 +71,10 @@ export const useDashboardDataStore = defineStore('dashboardData', () => {
     recentPurchases.value = []
     geoData.value = []
     totalRevenue.value = 0
+    refundCount.value = 0
+    refundAmount.value = 0
+    chargebackCount.value = 0
+    chargebackAmount.value = 0
     monthlyGoal.value = null
     trackableLinks.value = null
     clearAds()
@@ -89,6 +97,10 @@ export const useDashboardDataStore = defineStore('dashboardData', () => {
     recentPurchases,
     geoData,
     totalRevenue,
+    refundCount,
+    refundAmount,
+    chargebackCount,
+    chargebackAmount,
     monthlyGoal,
     trackableLinks,
     metaInsights,

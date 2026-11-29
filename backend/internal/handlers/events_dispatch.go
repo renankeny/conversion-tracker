@@ -205,6 +205,7 @@ func (h *Events) handle(w http.ResponseWriter, r *http.Request, req sendRequest)
 		ContentName:     req.ContentName,
 		ContentType:     contentType,
 		OrderID:         util.FirstNonEmpty(req.OrderID, req.OrderIDAlt),
+		NumItems:        req.NumItems,
 		Value:           valPtr,
 		Currency:        domain.NormalizeWhatsAppCurrency(req.Currency),
 		ExternalID:      req.UserID,

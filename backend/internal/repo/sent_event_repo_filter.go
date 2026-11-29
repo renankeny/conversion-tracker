@@ -22,6 +22,7 @@ type ListFilter struct {
 	IncludeLTV         bool
 	IncludeBuyer       bool
 	IncludeUserContext bool
+	ExcludeRefunded    bool
 	TrafficSource      string
 }
 
@@ -83,6 +84,9 @@ func buildGroupedWhere(f ListFilter) (string, []any) {
 	}
 	if srcCond := trafficSourceUserCond(f.TrafficSource, "u."); srcCond != "" {
 		conds = append(conds, "EXISTS (SELECT 1 FROM tracked_users u WHERE u.external_id = sent_events.external_id AND u.account_id = sent_events.account_id AND "+srcCond+")")
+	}
+	if f.ExcludeRefunded {
+		conds = append(conds, "(event_name <> 'Purchase' OR "+purchaseNotRefundedSQL("sent_events")+")")
 	}
 	conds = append(conds, excludeHighVolumeEvents)
 	return "WHERE " + strings.Join(conds, " AND "), args

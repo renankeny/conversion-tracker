@@ -120,6 +120,7 @@ func buildOnixPayPurchaseInput(p onixPayPayload, eventName string, accID int64, 
 	urlQuery := parseCheckoutURLParams(p.CheckoutURL)
 
 	value := util.ParseMoneyAny(p.Transaction.Amount)
+	usedOriginal := false
 	if value == 0 {
 		for _, it := range items {
 			value += util.ParseMoneyAny(it.Price)
@@ -127,14 +128,20 @@ func buildOnixPayPurchaseInput(p onixPayPayload, eventName string, accID int64, 
 	}
 	if value == 0 {
 		value = util.ParseMoneyAny(p.Transaction.OriginalAmount)
+		usedOriginal = value > 0
 	}
 
-	var prodID, prodName string
-	if len(items) > 0 {
-		prodID = util.FirstNonEmpty(anyString(items[0].Product.ID), items[0].Product.ExternalID, anyString(items[0].ID))
-		prodName = strings.TrimSpace(items[0].Product.Name)
+	ids, names := make([]string, 0, len(items)), make([]string, 0, len(items))
+	for _, it := range items {
+		if id := util.FirstNonEmpty(anyString(it.Product.ID), it.Product.ExternalID, anyString(it.ID)); id != "" {
+			ids = append(ids, id)
+		}
+		if nm := strings.TrimSpace(it.Product.Name); nm != "" {
+			names = append(names, nm)
+		}
 	}
-	prodID = util.FirstNonEmpty(prodID, strings.TrimSpace(p.OfferCode))
+	prodID := util.FirstNonEmpty(strings.Join(ids, ","), strings.TrimSpace(p.OfferCode))
+	prodName := strings.Join(names, ",")
 
 	var addrCountry, addrState, addrCity, addrZip string
 	if p.Client.Address != nil {
@@ -166,13 +173,18 @@ func buildOnixPayPurchaseInput(p onixPayPayload, eventName string, accID int64, 
 	isUpsell := mapBool(tp, "isUpsell", "is_upsell")
 	isOrderBump := mapBool(tp, "isOrderBump", "is_order_bump")
 
+	currency := util.FirstNonEmpty(p.Transaction.Currency, p.Transaction.OriginalCurrency, "BRL")
+	if usedOriginal {
+		currency = util.FirstNonEmpty(p.Transaction.OriginalCurrency, p.Transaction.Currency, "BRL")
+	}
+
 	return purchaseInput{
 		GatewayName:       "onixpay",
 		EventName:         eventName,
 		ExternalID:        externalID,
-		OrderID:           util.FirstNonEmpty(p.OrderID, p.Transaction.ID, p.Transaction.Identifier),
+		OrderID:           util.FirstNonEmpty(anyString(p.OrderID), anyString(p.Transaction.ID), p.Transaction.Identifier),
 		Value:             value,
-		Currency:          util.FirstNonEmpty(p.Transaction.Currency, p.Transaction.OriginalCurrency, "BRL"),
+		Currency:          currency,
 		FirstName:         first,
 		LastName:          last,
 		Email:             p.Client.Email,

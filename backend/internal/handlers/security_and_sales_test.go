@@ -25,6 +25,21 @@ func TestBuildConfirmedPurchaseEventID(t *testing.T) {
 	if BuildConfirmedPurchaseEventID(derived) != derived {
 		t.Fatalf("BuildConfirmedPurchaseEventID must be idempotent")
 	}
+	for raw, want := range map[string]string{
+		"tray_pix_389":             "389",
+		"pur_tray_pix_383":         "383",
+		"nuvem_pix_9001":           "9001",
+		"pur_nuvem_pix_9001":       "9001",
+		"shopify_pix_7001":         "7001",
+		"pur_shopify_pix_7001":     "7001",
+		"addpaymentinfo:TX-42":     "TX-42",
+		"pur_addpaymentinfo:TX-42": "TX-42",
+		"7KETR529ST":               "",
+	} {
+		if got := extractOrderIDFromEventID(raw); got != want {
+			t.Fatalf("extractOrderIDFromEventID(%q) = %q, want %q", raw, got, want)
+		}
+	}
 }
 
 func TestWebhookConstantTimeAuthAndDeferredContext(t *testing.T) {

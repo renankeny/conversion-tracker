@@ -55,6 +55,7 @@ var supportedCheckoutPlatforms = map[string]struct{}{
 	"yampi":          {},
 	"pagtrust":       {},
 	"onixpay":        {},
+	"shopify":        {},
 	"custom_webhook": {},
 }
 

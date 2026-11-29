@@ -1,8 +1,9 @@
 import { ref, computed } from 'vue'
 import { usePublicDashboardFetch } from '~/composables/usePublicDashboardFetch'
+import { useDashboardRefundsModal } from '~/composables/useDashboardRefundsModal'
 import {
   ALL_CARD_IDS, DEFAULT_ENABLED_CARDS, CATALOG_IDS,
-  DEFAULT_FUNNEL_EVENTS, catalogById, computeCardMetricValue, resolveCardIcon, resolvePanelLeads, resolvePanelPurchases,
+  DEFAULT_FUNNEL_EVENTS, REFUND_CARD_ID, catalogById, computeCardMetricValue, resolveCardIcon, resolvePanelLeads, resolvePanelPurchases,
   type DashboardMetricsContext,
 } from '~/utils/dashboardEventCatalog'
 import { computeCardRichDetails } from '~/utils/dashboardCardDetails'
@@ -24,10 +25,16 @@ export const usePublicDashboardView = (token: string) => {
   const {
     period, customFrom, customTo, trafficSource, privacyMode, dateRange, granularity,
     loading, isRefreshing, adsLoading, notFound, metaLoaded, loadError, pixelLabel, currency, dashboardConfig, publicSalesGoal,
-    summaryData, seriesData, recentPurchases, geoData, totalRevenue, monthlyGoal, trafficQuality,
-    sourceBreakdown, panelAudit, previousPeriod, heatmap, trackableLinks, metaInsights, googleInsights,
+    summaryData, seriesData, recentPurchases, geoData, totalRevenue, refundCount, refundAmount, chargebackCount, chargebackAmount,
+    monthlyGoal, trafficQuality, sourceBreakdown, panelAudit, previousPeriod, heatmap, trackableLinks, metaInsights, googleInsights,
     metaCreatives, googleKeywords, refresh, retryLoad,
   } = usePublicDashboardFetch(token)
+
+  const publicApi = usePublicDashboard(token)
+  const refundsModal = useDashboardRefundsModal((signal) =>
+    publicApi.refunds({ from: dateRange.value.from, to: dateRange.value.to, traffic_source: trafficSource.value, limit: 100 }, signal),
+  )
+  const onCardClick = (id: string) => { if (id === REFUND_CARD_ID) refundsModal.openModal() }
 
   const purchaseModalOpen = ref(false)
   const purchaseSelected = ref<GroupedEvent | null>(null)
@@ -53,6 +60,10 @@ export const usePublicDashboardView = (token: string) => {
     sentOf,
     failedTotal: failedTotal.value,
     totalRevenue: totalRevenue.value,
+    refundCount: refundCount.value,
+    refundAmount: refundAmount.value,
+    chargebackCount: chargebackCount.value,
+    chargebackAmount: chargebackAmount.value,
     currency: currency.value,
     trafficSource: trafficSource.value,
     privacyMode: privacyMode.value,
@@ -64,6 +75,7 @@ export const usePublicDashboardView = (token: string) => {
   }))
 
   const panelLeadsTotal = computed(() => resolvePanelLeads(metricsCtx.value))
+  const panelPurchasesTotal = computed(() => resolvePanelPurchases(metricsCtx.value))
 
   const salesGoal = computed(() => {
     const g = publicSalesGoal.value
@@ -97,6 +109,7 @@ export const usePublicDashboardView = (token: string) => {
         variant: e.variant,
         value,
         format: e.format,
+        clickable: id === REFUND_CARD_ID,
         ...computeCardRichDetails(id, value, ctx),
       })
     }
@@ -117,7 +130,10 @@ export const usePublicDashboardView = (token: string) => {
     loading, isRefreshing, adsLoading, notFound, metaLoaded, loadError, pixelLabel, currency,
     headerSubtitle, chartSubtitle, funnelSubtitle, purchasesSubtitle, periodLabel,
     summaryData, seriesData, recentPurchases, geoData, trafficQuality, heatmap, trackableLinks,
-    metaCreatives, googleKeywords, panelLeadsTotal, salesGoal, visibleCards, funnelSteps,
-    purchaseModalOpen, purchaseSelected, onPurchaseSelect, refresh, retryLoad,
+    metaCreatives, googleKeywords, panelLeadsTotal, panelPurchasesTotal, salesGoal, visibleCards, funnelSteps,
+    purchaseModalOpen, purchaseSelected, onPurchaseSelect,
+    refundModalOpen: refundsModal.open, refundModalLoading: refundsModal.loading, refundModalError: refundsModal.error,
+    refundModalItems: refundsModal.items, retryRefunds: refundsModal.retry, onCardClick,
+    refresh, retryLoad,
   }
 }

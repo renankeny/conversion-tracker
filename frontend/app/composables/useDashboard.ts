@@ -4,6 +4,7 @@ import type {
   CounterSeriesResponse,
   CounterSummaryResponse,
   DashboardHeatmap,
+  DashboardRefundItem,
   EventFilters,
   GoogleKeywordInsight,
   GroupedEventsResponse,
@@ -27,8 +28,12 @@ export const useDashboard = () => {
   }
 
   const recentPurchases = (filters: EventFilters = {}, signal?: AbortSignal) => {
-    const merged = { ...filters, event: 'Purchase', limit: filters.limit ?? 20, include_ltv: true, include_buyer: true }
+    const merged = { ...filters, event: 'Purchase', limit: filters.limit ?? 20, include_ltv: true, include_buyer: true, exclude_refunded: true }
     return api.get<GroupedEventsResponse>('/admin/sent-events/grouped' + buildQuery(merged), { signal })
+  }
+
+  const refunds = (filters: CounterFilters & { limit?: number } = {}, signal?: AbortSignal) => {
+    return api.get<{ data: DashboardRefundItem[]; total: number }>('/admin/stats/refunds' + buildQuery(filters), { signal })
   }
 
   const geoStats = (filters: CounterFilters = {}, signal?: AbortSignal) => {
@@ -38,6 +43,11 @@ export const useDashboard = () => {
   const revenue = (filters: CounterFilters = {}, signal?: AbortSignal) => {
     return api.get<{
       total_revenue: number
+      refund_count?: number
+      refund_amount?: number
+      chargeback_count?: number
+      chargeback_amount?: number
+      net_revenue?: number
       total_events: number
       tracked_users: number
       traffic_quality?: TrafficQualityStats
@@ -77,6 +87,7 @@ export const useDashboard = () => {
     summary,
     series,
     recentPurchases,
+    refunds,
     geoStats,
     geoStatsByEvent,
     revenue,

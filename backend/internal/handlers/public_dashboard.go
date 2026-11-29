@@ -180,7 +180,7 @@ func (h *PublicDashboard) Purchases(w http.ResponseWriter, r *http.Request) {
 		// mantendo paridade exata com Últimas Compras, Vendas e Total Vendido).
 		list, total, err := h.sent.ListGrouped(ctx, repo.ListFilter{
 			AccountID: p.AccountID, PixelName: p.Name, EventNames: []string{"Purchase"},
-			From: from, To: to, Limit: 50, IncludeLTV: true, IncludeBuyer: true, TrafficSource: src,
+			From: from, To: to, Limit: 50, IncludeLTV: true, IncludeBuyer: true, ExcludeRefunded: true, TrafficSource: src,
 		})
 		if err != nil {
 			return nil, err
@@ -206,13 +206,18 @@ func (h *PublicDashboard) Revenue(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		return map[string]any{
-			"total_revenue":    overview.TotalRevenue,
-			"traffic_quality":  overview.TrafficQuality,
-			"source_breakdown": overview.SourceBreakdown,
-			"panel_audit":      overview.PanelAudit,
-			"previous_period":  overview.PreviousPeriod,
-			"heatmap":          overview.Heatmap,
-			"monthly_goal":     overview.MonthlyGoal,
+			"total_revenue":     overview.TotalRevenue,
+			"refund_count":      overview.RefundCount,
+			"refund_amount":     overview.RefundAmount,
+			"chargeback_count":  overview.ChargebackCount,
+			"chargeback_amount": overview.ChargebackAmount,
+			"net_revenue":       overview.NetRevenue,
+			"traffic_quality":   overview.TrafficQuality,
+			"source_breakdown":  overview.SourceBreakdown,
+			"panel_audit":       overview.PanelAudit,
+			"previous_period":   overview.PreviousPeriod,
+			"heatmap":           overview.Heatmap,
+			"monthly_goal":      overview.MonthlyGoal,
 		}, nil
 	})
 }

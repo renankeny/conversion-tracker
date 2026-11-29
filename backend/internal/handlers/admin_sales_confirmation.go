@@ -134,6 +134,12 @@ func (h *AdminSalesConfirmation) Confirm(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
+	origMeta := h.loadOriginalSaleMeta(ctx, effAccountID, originalEvent.EventID)
+	orderID := origMeta.OrderID
+	if orderID == "" && isReplayExistingPurchase && !cache.IsNonOrderPurchaseEventID(originalEvent.EventID) {
+		orderID = originalEvent.EventID
+	}
+
 	if isReplayExistingPurchase {
 		if claimed, ok := cache.ClaimEventDedup(ctx, h.rdb, effAccountID, pixelName, "replay:"+purchaseEventID, 15*time.Second); ok && !claimed {
 			writeJSON(w, http.StatusOK, map[string]any{"status": "ok", "replayed": true, "event_id": purchaseEventID})
@@ -146,10 +152,10 @@ func (h *AdminSalesConfirmation) Confirm(w http.ResponseWriter, r *http.Request)
 			return
 		}
 		now := time.Now()
-		dupInFlight := cache.HasInFlightMatchingPurchase(ctx, h.rdb, effAccountID, pixelName, user.GroupID, user.ID, user.ExternalID, user.Phone, user.Email, "", true, val, now)
+		dupInFlight := cache.HasInFlightMatchingPurchase(ctx, h.rdb, effAccountID, pixelName, user.GroupID, user.ID, user.ExternalID, user.Phone, user.Email, orderID, orderID == "", val, now)
 		dupDB := false
 		if !dupInFlight {
-			dupDB, _ = h.sentEventsRepo.HasDuplicateExternalPurchase(ctx, effAccountID, user.ID, user.ExternalID, pixelName, "", val, now)
+			dupDB, _ = h.sentEventsRepo.HasDuplicateExternalPurchase(ctx, effAccountID, user.ID, user.ExternalID, pixelName, orderID, val, now)
 		}
 		if dupInFlight || dupDB {
 			if h.crmRepo != nil && user.ID > 0 {
@@ -173,9 +179,11 @@ func (h *AdminSalesConfirmation) Confirm(w http.ResponseWriter, r *http.Request)
 	currency = domain.NormalizeWhatsAppCurrency(currency)
 
 	sourceURL, actionSource, msgChannel, ctwaClid, pageID := h.resolveConfirmationAttribution(ctx, effAccountID, pixel, user)
-	orderID := ""
-	if isReplayExistingPurchase && !cache.IsNonOrderPurchaseEventID(originalEvent.EventID) {
-		orderID = originalEvent.EventID
+	if sourceURL == "" && origMeta.SourceURL != "" {
+		sourceURL = origMeta.SourceURL
+		if actionSource == "system_generated" {
+			actionSource = "website"
+		}
 	}
 	evTime := time.Now().Unix()
 	if isReplayExistingPurchase && !originalEvent.CreatedAt.IsZero() {
@@ -185,6 +193,7 @@ func (h *AdminSalesConfirmation) Confirm(w http.ResponseWriter, r *http.Request)
 	input := domain.SendEventInput{
 		PixelName: pixelName, EventName: domain.EventPurchase, EventID: purchaseEventID,
 		OrderID: orderID, EventTime: evTime, SourceURL: sourceURL,
+		ContentID: origMeta.ContentID, ContentName: origMeta.ContentName, ContentType: origMeta.ContentType, NumItems: origMeta.NumItems,
 		Value: &val, Currency: currency, ActionSource: actionSource,
 		MessagingChannel: msgChannel, CtwaClid: ctwaClid, PageID: pageID,
 		ExternalID: user.ExternalID, IDWpp: user.IDWpp, ClientIP: user.ClientIP, ClientUserAgent: user.ClientUserAgent,
@@ -205,7 +214,7 @@ func (h *AdminSalesConfirmation) Confirm(w http.ResponseWriter, r *http.Request)
 	}
 	if !isReplayExistingPurchase {
 		cache.RecordInFlightPurchase(ctx, h.rdb, effAccountID, pixelName, user.GroupID, user.ID, user.ExternalID, user.Phone, user.Email, cache.InFlightPurchase{
-			EventID: purchaseEventID, IsNonOrder: true, Value: val,
+			EventID: purchaseEventID, OrderID: orderID, IsNonOrder: orderID == "", Value: val,
 		})
 	}
 	if h.crmRepo != nil && user.ID > 0 {

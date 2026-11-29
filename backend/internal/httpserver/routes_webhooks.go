@@ -32,6 +32,7 @@ func registerWebhookRoutes(r chi.Router, h routeHandlers) {
 		r.Post("/webhooks/pagtrust", h.webhooks.PagTrust)
 		r.Post("/webhooks/pepper", h.webhooks.Pepper)
 		r.Post("/webhooks/perfectpay", h.webhooks.PerfectPay)
+		r.Post("/webhooks/shopify", h.webhooks.Shopify)
 		r.Post("/webhooks/ticto", h.webhooks.Ticto)
 		r.Post("/webhooks/vega", h.webhooks.Vega)
 		r.Post("/webhooks/yampi", h.webhooks.Yampi)

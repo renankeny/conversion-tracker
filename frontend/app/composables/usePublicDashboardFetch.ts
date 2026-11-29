@@ -51,6 +51,10 @@ export const usePublicDashboardFetch = (token: string) => {
   const recentPurchases = ref<GroupedEvent[]>([])
   const geoData = ref<GeoStat[]>([])
   const totalRevenue = ref(0)
+  const refundCount = ref(0)
+  const refundAmount = ref(0)
+  const chargebackCount = ref(0)
+  const chargebackAmount = ref(0)
   const monthlyGoal = ref<MonthlyGoalMetrics | null>(null)
   const trafficQuality = ref<TrafficQualityStats | undefined>(undefined)
   const sourceBreakdown = ref<SourceBreakdown | null>(null)
@@ -121,6 +125,10 @@ export const usePublicDashboardFetch = (token: string) => {
       seriesData.value = series
       recentPurchases.value = purchases.data || []
       totalRevenue.value = revenue.total_revenue ?? 0
+      refundCount.value = revenue.refund_count ?? 0
+      refundAmount.value = revenue.refund_amount ?? 0
+      chargebackCount.value = revenue.chargeback_count ?? 0
+      chargebackAmount.value = revenue.chargeback_amount ?? 0
       monthlyGoal.value = revenue.monthly_goal || null
       trackableLinks.value = linksRes
       trafficQuality.value = revenue.traffic_quality
@@ -226,8 +234,8 @@ export const usePublicDashboardFetch = (token: string) => {
   return {
     period, customFrom, customTo, trafficSource, privacyMode, dateRange, granularity,
     loading, isRefreshing, adsLoading, notFound, metaLoaded, loadError, pixelLabel, currency, dashboardConfig, publicSalesGoal,
-    summaryData, seriesData, recentPurchases, geoData, totalRevenue, monthlyGoal, trafficQuality,
-    sourceBreakdown, panelAudit, previousPeriod, heatmap, trackableLinks, metaInsights, googleInsights,
-    metaCreatives, googleKeywords, refresh, retryLoad,
+    summaryData, seriesData, recentPurchases, geoData, totalRevenue, refundCount, refundAmount, chargebackCount, chargebackAmount,
+    monthlyGoal, trafficQuality, sourceBreakdown, panelAudit, previousPeriod, heatmap, trackableLinks,
+    metaInsights, googleInsights, metaCreatives, googleKeywords, refresh, retryLoad,
   }
 }

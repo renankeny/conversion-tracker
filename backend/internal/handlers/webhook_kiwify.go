@@ -10,14 +10,17 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/util"
 )
 
-type kiwifyPayload struct {
-	OrderID          string `json:"order_id"`
-	OrderRef         string `json:"order_ref"`
-	OrderStatus      string `json:"order_status"`
-	WebhookEventType string `json:"webhook_event_type"`
-	Signature        string `json:"signature"`
-	Type             string `json:"type"`
-	Product          struct {
+type kiwifyOrder struct {
+	OrderID            string `json:"order_id"`
+	OrderRef           string `json:"order_ref"`
+	OrderStatus        string `json:"order_status"`
+	WebhookEventType   string `json:"webhook_event_type"`
+	Type               string `json:"type"`
+	PaymentMethod      string `json:"payment_method"`
+	Amount             any    `json:"amount"`
+	OriginalOfferPrice any    `json:"original_offer_price"`
+	RefundedAt         string `json:"refunded_at"`
+	Product            struct {
 		ProductID   string `json:"product_id"`
 		ProductName string `json:"product_name"`
 	} `json:"Product"`
@@ -26,17 +29,32 @@ type kiwifyPayload struct {
 		FirstName string `json:"first_name"`
 		Email     string `json:"email"`
 		Mobile    string `json:"mobile"`
+		IP        string `json:"ip"`
+		City      string `json:"city"`
+		State     string `json:"state"`
+		Zipcode   string `json:"zipcode"`
+		Country   string `json:"country"`
 	} `json:"Customer"`
 	Commissions struct {
-		ChargeAmount     any    `json:"charge_amount"`      // centavos (int ou string "9700")
-		ProductBasePrice any    `json:"product_base_price"` // centavos
-		Currency         string `json:"currency"`
+		ChargeAmount             any    `json:"charge_amount"`
+		ProductBasePrice         any    `json:"product_base_price"`
+		Currency                 string `json:"currency"`
+		ChargeCurrency           string `json:"charge_currency"`
+		ProductBasePriceCurrency string `json:"product_base_price_currency"`
 	} `json:"Commissions"`
 	TrackingParameters map[string]any `json:"TrackingParameters"`
 }
 
+type kiwifyPayload struct {
+	Signature string       `json:"signature"`
+	Order     *kiwifyOrder `json:"order"`
+	kiwifyOrder
+}
+
 // Kiwify processa o webhook /webhooks/kiwify.
-// Valida HMAC-SHA1 (?signature=) sobre o raw body quando o token está configurado no painel.
+// Valida HMAC-SHA1 (?signature= ou X-Kiwify-Signature) sobre o raw body quando
+// o token está configurado no painel. Suporta compra aprovada, renovação de
+// assinatura, Pix/Boleto pendente, reembolso e chargeback.
 func (h *Webhooks) Kiwify(w http.ResponseWriter, r *http.Request) {
 	raw, err := readWebhookBody(r)
 	if err != nil {
@@ -52,19 +70,13 @@ func (h *Webhooks) Kiwify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	ev := strings.ToLower(strings.TrimSpace(p.WebhookEventType))
-	st := strings.ToLower(strings.TrimSpace(p.OrderStatus))
-	eventName := ""
-	if ev == "order_approved" || ev == "compra_aprovada" || (ev == "" && st == "paid") {
-		eventName = domain.EventPurchase
-	} else {
-		eventName = detectRefundOrChargeback(ev, st)
-	}
+	ord := resolveKiwifyOrder(p)
+	eventName := resolveKiwifyEventName(ord.WebhookEventType, ord.OrderStatus)
 	if eventName == "" {
 		writeJSON(w, http.StatusOK, map[string]any{
 			"received": true,
 			"queued":   false,
-			"reason":   "evento ignorado: " + util.FirstNonEmpty(p.WebhookEventType, p.OrderStatus),
+			"reason":   "evento ignorado: " + util.FirstNonEmpty(ord.WebhookEventType, ord.OrderStatus),
 		})
 		return
 	}
@@ -76,39 +88,97 @@ func (h *Webhooks) Kiwify(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	first, last := util.SplitFullName(p.Customer.FullName)
-	if p.Customer.FirstName != "" && first == "" {
-		first = p.Customer.FirstName
+	in := buildKiwifyPurchaseInput(ord, eventName, accID, webhookPixelQuery(r), raw)
+	h.processGenericPurchase(r.Context(), w, in, fromPurchaseInput(in))
+}
+
+func resolveKiwifyOrder(p kiwifyPayload) kiwifyOrder {
+	if p.Order != nil && p.OrderID == "" && p.OrderRef == "" {
+		return *p.Order
+	}
+	return p.kiwifyOrder
+}
+
+func resolveKiwifyEventName(rawEvent, rawStatus string) string {
+	ev := strings.ToLower(strings.TrimSpace(rawEvent))
+	st := strings.ToLower(strings.TrimSpace(rawStatus))
+	switch ev {
+	case "order_approved", "compra_aprovada":
+		return domain.EventPurchase
+	case "subscription_renewed", "assinatura_renovada":
+		if st == "" || st == "paid" || st == "approved" {
+			return domain.EventPurchase
+		}
+	case "pix_created", "pix_gerado", "billet_created", "boleto_gerado":
+		if st == "paid" || st == "approved" {
+			return domain.EventPurchase
+		}
+		return domain.EventAddPaymentInfo
+	case "":
+		if st == "paid" || st == "approved" {
+			return domain.EventPurchase
+		}
+	}
+	return detectRefundOrChargeback(ev, st)
+}
+
+func buildKiwifyPurchaseInput(ord kiwifyOrder, eventName string, accID int64, pixelQuery string, raw []byte) purchaseInput {
+	first, last := util.SplitFullName(ord.Customer.FullName)
+	if first == "" && ord.Customer.FirstName != "" {
+		first = strings.TrimSpace(ord.Customer.FirstName)
 	}
 
-	value := util.ParseMoneyCents(p.Commissions.ChargeAmount)
-	if value == 0 {
-		value = util.ParseMoneyCents(p.Commissions.ProductBasePrice)
+	value := util.ParseMoneyCents(ord.Commissions.ChargeAmount)
+	for _, cand := range []any{ord.Commissions.ProductBasePrice, ord.Amount, ord.OriginalOfferPrice} {
+		if value == 0 {
+			value = util.ParseMoneyCents(cand)
+		}
 	}
 
+	currency := util.FirstNonEmpty(
+		strings.TrimSpace(ord.Commissions.ChargeCurrency),
+		strings.TrimSpace(ord.Commissions.Currency),
+		strings.TrimSpace(ord.Commissions.ProductBasePriceCurrency),
+		"BRL",
+	)
+
+	tp := ord.TrackingParameters
 	externalID := util.FirstNonEmpty(
-		util.ExtractUserIDFromMap(p.TrackingParameters),
+		util.ExtractUserIDFromMap(tp),
 		util.ExtractUserIDDeep(raw),
 	)
 
-	in := purchaseInput{
-		GatewayName: "kiwify",
-		EventName:   eventName,
-		ExternalID:  externalID,
-		OrderID:     util.FirstNonEmpty(p.OrderID, p.OrderRef),
-		Value:       value,
-		Currency:    util.FirstNonEmpty(p.Commissions.Currency, "BRL"),
-		FirstName:   first,
-		LastName:    last,
-		Email:       p.Customer.Email,
-		Phone:       p.Customer.Mobile,
-		ProductID:   p.Product.ProductID,
-		ProductName: p.Product.ProductName,
-		IsOrderBump: strings.EqualFold(p.Type, "order_bump"),
-		AccountID:   accID,
-		PixelQuery:  webhookPixelQuery(r),
-		RawPayload:  raw,
+	return purchaseInput{
+		GatewayName:       "kiwify",
+		EventName:         eventName,
+		ExternalID:        externalID,
+		OrderID:           util.FirstNonEmpty(ord.OrderID, ord.OrderRef),
+		Value:             value,
+		Currency:          currency,
+		FirstName:         first,
+		LastName:          last,
+		Email:             ord.Customer.Email,
+		Phone:             ord.Customer.Mobile,
+		ProductID:         ord.Product.ProductID,
+		ProductName:       ord.Product.ProductName,
+		IsOrderBump:       strings.EqualFold(ord.Type, "order_bump"),
+		IsUpsell:          strings.EqualFold(ord.Type, "upsell"),
+		ClientIP:          strings.TrimSpace(ord.Customer.IP),
+		City:              strings.TrimSpace(ord.Customer.City),
+		State:             strings.TrimSpace(ord.Customer.State),
+		PostalCode:        strings.TrimSpace(ord.Customer.Zipcode),
+		Country:           strings.TrimSpace(ord.Customer.Country),
+		UTMSource:         util.FirstNonEmpty(anyString(tp["utm_source"]), anyString(tp["src"])),
+		UTMMedium:         anyString(tp["utm_medium"]),
+		UTMCampaign:       anyString(tp["utm_campaign"]),
+		UTMContent:        anyString(tp["utm_content"]),
+		UTMTerm:           anyString(tp["utm_term"]),
+		GCLID:             anyString(tp["gclid"]),
+		TTClid:            anyString(tp["ttclid"]),
+		AccountID:         accID,
+		PixelQuery:        pixelQuery,
+		AlsoSearchByEmail: true,
+		RefundedAtISO:     strings.TrimSpace(ord.RefundedAt),
+		RawPayload:        raw,
 	}
-
-	h.processGenericPurchase(r.Context(), w, in, fromPurchaseInput(in))
 }

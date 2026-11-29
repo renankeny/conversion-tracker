@@ -32,6 +32,11 @@ func registerHumanFastAdminRoutes(r chi.Router, h routeHandlers) {
 	r.Get("/admin/integrations/platforms/summary", h.adminPlatformTokens.Summary)
 	r.Get("/admin/integrations/platforms/tokens/{platform}", h.adminPlatformTokens.GetToken)
 	r.Put("/admin/integrations/platforms/tokens/{platform}", h.adminPlatformTokens.SetToken)
+	r.Get("/admin/integrations/tray/script", h.tracker.AdminTrayScript)
+	r.Get("/admin/integrations/tray/gtm-template", h.tracker.AdminTrayGTMTemplate)
+	r.Get("/admin/integrations/nuvemshop/script", h.tracker.AdminNuvemshopScript)
+	r.Get("/admin/integrations/nuvemshop/gtm-template", h.tracker.AdminNuvemshopGTMTemplate)
+	r.Get("/admin/integrations/shopify/script", h.tracker.AdminShopifyScript)
 
 	r.Get("/admin/users", h.adminUsers.List)
 	r.Post("/admin/users", h.adminUsers.Create)

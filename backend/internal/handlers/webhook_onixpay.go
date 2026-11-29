@@ -30,6 +30,20 @@ type onixPayAddress struct {
 	Complement   string `json:"complement"`
 }
 
+func (a *onixPayAddress) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return nil
+	}
+	type alias onixPayAddress
+	var raw alias
+	if err := json.Unmarshal(trimmed, &raw); err != nil {
+		return err
+	}
+	*a = onixPayAddress(raw)
+	return nil
+}
+
 // onixPayPayload reflete os eventos oficiais da Onix Pay (TRANSACTION_CREATED e TRANSACTION_PAID),
 // suportando tanto orderItems/trackProps na raiz quanto aninhados dentro de transaction.
 type onixPayPayload struct {
@@ -38,10 +52,10 @@ type onixPayPayload struct {
 	Secret      string `json:"secret"`
 	OfferCode   string `json:"offerCode"`
 	CheckoutURL string `json:"checkoutUrl"`
-	OrderID     string `json:"orderId"`
+	OrderID     any    `json:"orderId"`
 	OrderURL    string `json:"orderUrl"`
 	Client      struct {
-		ID      string          `json:"id"`
+		ID      any             `json:"id"`
 		Name    string          `json:"name"`
 		Email   string          `json:"email"`
 		Phone   string          `json:"phone"`
@@ -50,7 +64,7 @@ type onixPayPayload struct {
 		Address *onixPayAddress `json:"address"`
 	} `json:"client"`
 	Transaction struct {
-		ID               string             `json:"id"`
+		ID               any                `json:"id"`
 		Identifier       string             `json:"identifier"`
 		Status           string             `json:"status"`
 		PaymentMethod    string             `json:"paymentMethod"`
@@ -137,7 +151,7 @@ func resolveOnixPayEventName(rawEvent, rawStatus string) (string, bool) {
 	st := strings.ToUpper(strings.TrimSpace(rawStatus))
 
 	switch ev {
-	case "TRANSACTION_PAID", "ORDER_PAID", "PURCHASE_APPROVED", "SALE_APPROVED":
+	case "TRANSACTION_PAID", "ORDER_PAID", "PURCHASE_APPROVED", "SALE_APPROVED", "SUBSCRIPTION_PAID", "SUBSCRIPTION_RENEWED":
 		return domain.EventPurchase, true
 	case "TRANSACTION_CREATED", "ORDER_CREATED", "PIX_GENERATED", "WAITING_PAYMENT":
 		return domain.EventAddPaymentInfo, true

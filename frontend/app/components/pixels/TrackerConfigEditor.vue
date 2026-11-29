@@ -25,7 +25,7 @@
         <h4 class="section-title">Parâmetro de UTM</h4>
         <p class="section-hint">
           Nome do parâmetro de URL onde injetamos o <code>Indexador</code>.
-          Padrão: <code>utm_source</code>. Para Hotmart, use <code>xcod</code>.
+          Padrão: <code>utm_source</code> (links da Hotmart recebem <code>xcod</code> automaticamente).
         </p>
       </header>
 

@@ -27,8 +27,9 @@ export const useDashboardFetch = (selectedPixel: ComputedRef<string>) => {
 
   const {
     summaryData, seriesData, trafficQuality, sourceBreakdown, panelAudit,
-    previousPeriod, heatmap, recentPurchases, geoData, totalRevenue, monthlyGoal, trackableLinks,
-    metaInsights, googleInsights, metaCreatives, googleKeywords,
+    previousPeriod, heatmap, recentPurchases, geoData, totalRevenue,
+    refundCount, refundAmount, chargebackCount, chargebackAmount,
+    monthlyGoal, trackableLinks, metaInsights, googleInsights, metaCreatives, googleKeywords,
   } = storeToRefs(dataStore)
 
   const loading = ref(false)
@@ -43,6 +44,7 @@ export const useDashboardFetch = (selectedPixel: ComputedRef<string>) => {
   let adsAbort: AbortController | null = null
   let liveTimer: ReturnType<typeof setTimeout> | null = null
   let offCrmUpdated: (() => void) | null = null
+  let offRefundRecorded: (() => void) | null = null
 
   const ensurePixelSelected = () => {
     if (pixelStore.pixels.length && (!selectedPixel.value || !pixelStore.pixels.some((p) => p.name === selectedPixel.value))) {
@@ -87,6 +89,10 @@ export const useDashboardFetch = (selectedPixel: ComputedRef<string>) => {
       seriesData.value = series
       recentPurchases.value = purchases.data || []
       totalRevenue.value = revenue.total_revenue ?? 0
+      refundCount.value = revenue.refund_count ?? 0
+      refundAmount.value = revenue.refund_amount ?? 0
+      chargebackCount.value = revenue.chargeback_count ?? 0
+      chargebackAmount.value = revenue.chargeback_amount ?? 0
       monthlyGoal.value = revenue.monthly_goal || null
       trackableLinks.value = linksRes
       trafficQuality.value = revenue.traffic_quality
@@ -213,6 +219,7 @@ export const useDashboardFetch = (selectedPixel: ComputedRef<string>) => {
   onMounted(() => {
     if (!liveStore.connected && !liveStore.connecting) void liveStore.connect()
     offCrmUpdated = liveStore.onCustomEvent('crm_updated', () => scheduleLiveRefresh())
+    offRefundRecorded = liveStore.onCustomEvent('refund_recorded', () => scheduleLiveRefresh())
     void reloadForTenant(false)
   })
 
@@ -221,12 +228,14 @@ export const useDashboardFetch = (selectedPixel: ComputedRef<string>) => {
     adsAbort?.abort()
     if (liveTimer !== null) clearTimeout(liveTimer)
     offCrmUpdated?.()
+    offRefundRecorded?.()
   })
 
   return {
     loading, isRefreshing, adsLoading, summaryData, seriesData, trafficQuality, sourceBreakdown,
     panelAudit, previousPeriod, heatmap, metaInsights, googleInsights, metaCreatives,
-    googleKeywords, recentPurchases, geoData, totalRevenue, monthlyGoal, trackableLinks,
+    googleKeywords, recentPurchases, geoData, totalRevenue, refundCount, refundAmount,
+    chargebackCount, chargebackAmount, monthlyGoal, trackableLinks,
     refresh: () => fetchAll({ force: true }),
   }
 }

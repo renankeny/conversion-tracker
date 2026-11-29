@@ -61,6 +61,39 @@ type TrackerConfig struct {
 	// UTMOriginParam é o nome do parâmetro usado pra carregar o `userId` na
 	// URL (default "utm_source"). O legado usa esse nome.
 	UTMOriginParam string `json:"utm_origin_param"`
+
+	// TrayPixAsPending controla o comportamento de pedidos Pix/Boleto gerados na Tray:
+	// nil ou true envia AddPaymentInfo (pendente para Confirmação de Vendas);
+	// false dispara Purchase imediatamente na geração do pedido.
+	TrayPixAsPending *bool `json:"tray_pix_as_pending,omitempty"`
+
+	// NuvemshopPixAsPending controla pedidos Pix/Boleto gerados na Nuvemshop:
+	// nil ou true envia AddPaymentInfo (pendente para Confirmação de Vendas);
+	// false dispara Purchase imediatamente na página de confirmação.
+	NuvemshopPixAsPending *bool `json:"nuvemshop_pix_as_pending,omitempty"`
+
+	// ShopifyPixAsPending controla pedidos Pix/Boleto gerados na Shopify:
+	// nil ou true envia AddPaymentInfo (pendente até o webhook orders/paid ou aprovação manual);
+	// false dispara Purchase imediatamente no checkout_completed.
+	ShopifyPixAsPending *bool `json:"shopify_pix_as_pending,omitempty"`
+}
+
+// TrayPixPending retorna true quando Pix/Boleto gerado na Tray deve ser enviado
+// como AddPaymentInfo (pendente) em vez de Purchase direto.
+func (c TrackerConfig) TrayPixPending() bool {
+	return c.TrayPixAsPending == nil || *c.TrayPixAsPending
+}
+
+// NuvemshopPixPending retorna true quando Pix/Boleto gerado na Nuvemshop deve ser
+// enviado como AddPaymentInfo (pendente) em vez de Purchase direto.
+func (c TrackerConfig) NuvemshopPixPending() bool {
+	return c.NuvemshopPixAsPending == nil || *c.NuvemshopPixAsPending
+}
+
+// ShopifyPixPending retorna true quando Pix/Boleto gerado na Shopify deve ser
+// enviado como AddPaymentInfo (pendente) em vez de Purchase direto.
+func (c TrackerConfig) ShopifyPixPending() bool {
+	return c.ShopifyPixAsPending == nil || *c.ShopifyPixAsPending
 }
 
 // PageRule mapeia "se a URL casa com Page, dispara Event (com Value/Currency

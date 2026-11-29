@@ -1,5 +1,13 @@
 <template>
-  <div class="kpi-card" :class="`variant-${variant}`">
+  <div
+    class="kpi-card"
+    :class="[`variant-${variant}`, { 'is-clickable': clickable }]"
+    :role="clickable ? 'button' : undefined"
+    :tabindex="clickable ? 0 : undefined"
+    @click="clickable && emit('click')"
+    @keydown.enter.prevent="clickable && emit('click')"
+    @keydown.space.prevent="clickable && emit('click')"
+  >
     <div class="kpi-side-accent" aria-hidden="true" />
 
     <div class="kpi-header">
@@ -51,13 +59,18 @@
       </div>
 
       <p v-else-if="hint" class="kpi-hint">{{ hint }}</p>
+
+      <div v-if="clickable" class="kpi-action-hint">
+        <span>Ver detalhes</span>
+        <ChevronRight :size="12" />
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import type { Component } from 'vue'
-import { TrendingDown, TrendingUp } from 'lucide-vue-next'
+import { ChevronRight, TrendingDown, TrendingUp } from 'lucide-vue-next'
 import { MetaAdsIcon, GoogleAdsIcon } from '~/utils/adIcons'
 import { formatMoney, type CardComparisonChip, type CardDeliveryAudit } from '~/utils/dashboardCardDetails'
 
@@ -76,6 +89,7 @@ interface Props {
   comparisons?: CardComparisonChip[]
   delivery?: CardDeliveryAudit
   channel?: 'meta' | 'google' | null
+  clickable?: boolean
 }
 
 const props = withDefaults(defineProps<Props>(), {
@@ -86,7 +100,10 @@ const props = withDefaults(defineProps<Props>(), {
   changeInverse: false,
   blurred: false,
   channel: null,
+  clickable: false,
 })
+
+const emit = defineEmits<{ click: [] }>()
 
 const resolvedIcon = computed<Component>(() => {
   if (props.channel === 'meta') return MetaAdsIcon
@@ -155,6 +172,14 @@ const changeToneClass = computed(() => {
 .compare-val { font-family: var(--font-mono); font-weight: var(--fw-semibold); color: var(--text-strong); }
 .tone-panel { border-color: var(--brand-border); background: var(--brand-soft-2); }
 .tone-panel .compare-val { color: var(--brand); }
+.tone-danger { border-color: var(--danger-border); background: var(--danger-soft); }
+.tone-danger .compare-lbl, .tone-danger .compare-val { color: var(--danger); }
+
+.kpi-card.is-clickable { cursor: pointer; }
+.kpi-card.is-clickable:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
+.variant-danger.is-clickable:hover { border-color: var(--danger-border); }
+.kpi-action-hint { display: inline-flex; align-items: center; gap: 0.18rem; padding-top: 0.3rem; border-top: 1px solid var(--border-soft); font-size: var(--fs-2xs); font-weight: var(--fw-semibold); color: var(--text-3); transition: color 0.15s ease; }
+.kpi-card.is-clickable:hover .kpi-action-hint { color: var(--text-strong); }
 
 .kpi-delivery-row { display: flex; flex-wrap: wrap; align-items: center; gap: 0.38rem; padding-top: 0.35rem; border-top: 1px solid var(--border-soft); font-size: var(--fs-2xs); }
 .delivery-item { display: inline-flex; align-items: center; gap: 0.26rem; color: var(--text-3); }
