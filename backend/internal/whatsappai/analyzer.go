@@ -18,7 +18,11 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/storage"
 )
 
-const aiChatWorkerConcurrency = 4
+const (
+	aiChatWorkerConcurrency = 4
+	aiMaxMessagesPerChat    = 25
+	aiContextBeforeCursor   = 4
+)
 
 type Analyzer struct {
 	AI       *repo.WhatsAppAIRepo
@@ -34,12 +38,26 @@ type Analyzer struct {
 }
 
 type RunSummary struct {
-	AnalyzedChats  int    `json:"analyzed_chats"`
-	Qualifications int    `json:"qualifications"`
-	Sales          int    `json:"sales"`
-	Errors         int    `json:"errors"`
-	SkippedMedia   int    `json:"skipped_media"`
-	LastError      string `json:"last_error,omitempty"`
+	AnalyzedChats    int    `json:"analyzed_chats"`
+	Qualifications   int    `json:"qualifications"`
+	Sales            int    `json:"sales"`
+	SkippedPrefilter int    `json:"skipped_prefilter"`
+	SkippedDebounce  int    `json:"skipped_debounce"`
+	SkippedMedia     int    `json:"skipped_media"`
+	PromptTokens     int    `json:"prompt_tokens"`
+	CachedTokens     int    `json:"cached_tokens"`
+	CompletionTokens int    `json:"completion_tokens"`
+	Errors           int    `json:"errors"`
+	LastError        string `json:"last_error,omitempty"`
+}
+
+type chatAnalysisOutcome struct {
+	Qualifications int
+	Sales          int
+	Analyzed       bool
+	Skipped        bool
+	Usage          OpenAIUsage
+	Err            error
 }
 
 func (a *Analyzer) AnalyzeAccount(ctx context.Context, accountID, fallbackUserID int64, force bool) (RunSummary, error) {
@@ -95,18 +113,22 @@ func (a *Analyzer) AnalyzeAccount(ctx context.Context, accountID, fallbackUserID
 		return sum, err
 	}
 
+	sysPrompt := BuildStaticSystemPrompt(settings.BasePrompt, settings.LearnedRules)
+	now := time.Now()
 	var (
-		mu         sync.Mutex
-		wg         sync.WaitGroup
-		fatalStop  atomic.Bool
-		sem        = make(chan struct{}, aiChatWorkerConcurrency)
+		mu        sync.Mutex
+		wg        sync.WaitGroup
+		fatalStop atomic.Bool
+		sem       = make(chan struct{}, aiChatWorkerConcurrency)
 	)
 
 	for _, cand := range candidates {
 		if cand.HasRecentPendingMedia && !force {
-			mu.Lock()
 			sum.SkippedMedia++
-			mu.Unlock()
+			continue
+		}
+		if shouldDeferForDebounce(cand, settings.DebounceMinutes, now, force) {
+			sum.SkippedDebounce++
 			continue
 		}
 		if ctx.Err() != nil || fatalStop.Load() {
@@ -120,22 +142,29 @@ func (a *Analyzer) AnalyzeAccount(ctx context.Context, accountID, fallbackUserID
 			if ctx.Err() != nil || fatalStop.Load() {
 				return
 			}
-			qInc, sInc, analyzed, callErr := a.analyzeSingleChat(ctx, apiKey, settings, qualStage, saleStage, qualStageID, saleStageID, c)
+			out := a.analyzeSingleChat(ctx, apiKey, settings.Model, sysPrompt, qualStage, saleStage, qualStageID, saleStageID, c, force)
 			mu.Lock()
 			defer mu.Unlock()
-			if callErr != nil {
+			if out.Err != nil {
 				sum.Errors++
-				sum.LastError = humanizeOpenAIError(callErr)
+				sum.LastError = humanizeOpenAIError(out.Err)
 				var httpErr *openAIHTTPError
-				if errors.As(callErr, &httpErr) && httpErr.isFatalAccountError() {
+				if errors.As(out.Err, &httpErr) && httpErr.isFatalAccountError() {
 					fatalStop.Store(true)
 				}
 				return
 			}
-			if analyzed {
+			if out.Skipped {
+				sum.SkippedPrefilter++
+				return
+			}
+			if out.Analyzed {
 				sum.AnalyzedChats++
-				sum.Qualifications += qInc
-				sum.Sales += sInc
+				sum.Qualifications += out.Qualifications
+				sum.Sales += out.Sales
+				sum.PromptTokens += out.Usage.PromptTokens
+				sum.CachedTokens += out.Usage.CachedTokens
+				sum.CompletionTokens += out.Usage.CompletionTokens
 			}
 		}(cand)
 	}
@@ -145,91 +174,18 @@ func (a *Analyzer) AnalyzeAccount(ctx context.Context, accountID, fallbackUserID
 	if sum.Errors > 0 {
 		recordedErr = sum.LastError
 	}
-	_ = a.AI.RecordRunResult(ctx, accountID, sum.AnalyzedChats, sum.Qualifications, sum.Sales, recordedErr)
+	_ = a.AI.RecordRunTelemetry(ctx, accountID, repo.AIRunTelemetry{
+		Analyzed:         sum.AnalyzedChats,
+		Qualified:        sum.Qualifications,
+		Sales:            sum.Sales,
+		Skipped:          sum.SkippedPrefilter,
+		PromptTokens:     sum.PromptTokens,
+		CachedTokens:     sum.CachedTokens,
+		CompletionTokens: sum.CompletionTokens,
+		LastError:        recordedErr,
+	})
 	if force && sum.AnalyzedChats == 0 && sum.Errors > 0 && sum.LastError != "" {
 		return sum, errors.New(sum.LastError)
 	}
 	return sum, nil
-}
-
-func (a *Analyzer) analyzeSingleChat(
-	ctx context.Context,
-	apiKey string,
-	settings *domain.AccountAISettings,
-	qualStage, saleStage *domain.CRMStage,
-	qualStageID, saleStageID int64,
-	cand repo.AIChatCandidate,
-) (qCount, sCount int, analyzed bool, callErr error) {
-	msgs, err := a.AI.ListChatMessagesForAI(ctx, cand.ChatID, 50)
-	if err != nil || len(msgs) == 0 {
-		return 0, 0, false, nil
-	}
-	hasInbound := false
-	msgByID := make(map[int64]*domain.WhatsAppMessage, len(msgs))
-	for _, m := range msgs {
-		msgByID[m.ID] = m
-		if !m.IsFromMe {
-			hasInbound = true
-		}
-	}
-	if !hasInbound {
-		_ = a.AI.UpdateChatAICursor(ctx, cand.ChatID, cand.NewestMsgID, false)
-		return 0, 0, false, nil
-	}
-
-	u, _ := a.Users.FindByID(ctx, cand.TrackedUserID)
-	if u == nil {
-		return 0, 0, false, nil
-	}
-	pixel, _ := a.Pixels.FindByID(ctx, cand.PixelID)
-
-	priorSales := a.AI.ListPriorPurchasesSummary(ctx, cand.AccountID, cand.ChatID, cand.TrackedUserID)
-	sysPrompt := BuildSystemPrompt(settings.BasePrompt, settings.LearnedRules, cand.AIQualified, priorSales, cand.AILastAnalyzedMsgID)
-	built := buildMultimodalUserParts(ctx, apiKey, a.Storage, a.WhatsApp, msgs, cand.AILastAnalyzedMsgID)
-
-	res, err := callOpenAIAnalysis(ctx, apiKey, settings.Model, sysPrompt, built.Parts)
-	if err != nil && built.HasPDF {
-		var httpErr *openAIHTTPError
-		if errors.As(err, &httpErr) && httpErr.isBadRequest() {
-			slog.Warn("whatsapp ai pdf attachment rejected by openai, retrying without pdf", "account_id", cand.AccountID, "chat_id", cand.ChatID)
-			res, err = callOpenAIAnalysis(ctx, apiKey, settings.Model, sysPrompt, built.NoPDFParts)
-		}
-	}
-	if err != nil {
-		slog.Warn("whatsapp ai analysis failed", "account_id", cand.AccountID, "chat_id", cand.ChatID, "error", err)
-		return 0, 0, false, err
-	}
-
-	for _, ms := range res.MediaSummaries {
-		if m, ok := msgByID[ms.MessageID]; ok && m.MessageType != "audio" && strings.TrimSpace(ms.Summary) != "" {
-			_ = a.WhatsApp.SaveMessageAITranscript(ctx, ms.MessageID, strings.TrimSpace(ms.Summary))
-		}
-	}
-
-	markQualified := cand.AIQualified
-	if !cand.AIQualified && res.Qualified.IsQualified && res.Qualified.Confidence == "high" {
-		if a.applyQualification(ctx, pixel, u, cand, qualStage, qualStageID, saleStageID, res.Qualified, msgByID) {
-			qCount++
-			markQualified = true
-		} else if a.AI.HasActiveChatAIQualification(ctx, cand.ChatID) {
-			markQualified = true
-		}
-	}
-
-	for _, sale := range res.NewSales {
-		if sale.Confidence != "certain" {
-			continue
-		}
-		if a.applySale(ctx, pixel, u, cand, saleStage, saleStageID, sale, msgByID) {
-			sCount++
-			markQualified = true
-		}
-	}
-
-	effectiveCursor := cand.NewestMsgID
-	if built.RetryCursorCap > 0 && built.RetryCursorCap < effectiveCursor {
-		effectiveCursor = built.RetryCursorCap
-	}
-	_ = a.AI.UpdateChatAICursor(ctx, cand.ChatID, effectiveCursor, markQualified)
-	return qCount, sCount, true, nil
 }

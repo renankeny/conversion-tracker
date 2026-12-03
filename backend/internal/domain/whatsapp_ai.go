@@ -8,7 +8,32 @@ const (
 
 	AIEventStatusActive    = "active"
 	AIEventStatusContested = "contested"
+
+	DefaultAIIntervalMinutes = 60
+	DefaultAIDebounceMinutes = 15
 )
+
+type WhatsAppAIGlobalConfig struct {
+	IntervalMinutes int       `json:"interval_minutes"`
+	DebounceMinutes int       `json:"debounce_minutes"`
+	UpdatedAt       time.Time `json:"updated_at"`
+}
+
+func NormalizeAIIntervalMinutes(v int) int {
+	switch v {
+	case 15, 30, 60, 120, 240:
+		return v
+	}
+	return DefaultAIIntervalMinutes
+}
+
+func NormalizeAIDebounceMinutes(v int) int {
+	switch v {
+	case 0, 10, 15, 30:
+		return v
+	}
+	return DefaultAIDebounceMinutes
+}
 
 type AILearnedRule struct {
 	ID          string    `json:"id"`
@@ -19,21 +44,31 @@ type AILearnedRule struct {
 }
 
 type AccountAISettings struct {
-	AccountID          int64           `json:"account_id"`
-	Enabled            bool            `json:"enabled"`
-	HasOpenAIKey       bool            `json:"has_openai_key"`
-	Model              string          `json:"model"`
-	QualifiedStageID   *int64          `json:"qualified_stage_id"`
-	SaleStageID        *int64          `json:"sale_stage_id"`
-	BasePrompt         string          `json:"base_prompt"`
-	DefaultPrompt      string          `json:"default_prompt,omitempty"`
-	LearnedRules       []AILearnedRule `json:"learned_rules"`
-	LastRunAt          *time.Time      `json:"last_run_at,omitempty"`
-	LastError          string          `json:"last_error,omitempty"`
-	LastAnalyzedCount  int             `json:"last_analyzed_count"`
-	LastQualifiedCount int             `json:"last_qualified_count"`
-	LastSalesCount     int             `json:"last_sales_count"`
-	UpdatedAt          time.Time       `json:"updated_at"`
+	AccountID             int64           `json:"account_id"`
+	Enabled               bool            `json:"enabled"`
+	HasOpenAIKey          bool            `json:"has_openai_key"`
+	Model                 string          `json:"model"`
+	IntervalMinutes       int             `json:"interval_minutes"`
+	DebounceMinutes       int             `json:"debounce_minutes"`
+	QualifiedStageID      *int64          `json:"qualified_stage_id"`
+	SaleStageID           *int64          `json:"sale_stage_id"`
+	BasePrompt            string          `json:"base_prompt"`
+	DefaultPrompt         string          `json:"default_prompt,omitempty"`
+	LearnedRules          []AILearnedRule `json:"learned_rules"`
+	LastRunAt             *time.Time      `json:"last_run_at,omitempty"`
+	LastError             string          `json:"last_error,omitempty"`
+	LastAnalyzedCount     int             `json:"last_analyzed_count"`
+	LastQualifiedCount    int             `json:"last_qualified_count"`
+	LastSalesCount        int             `json:"last_sales_count"`
+	LastSkippedCount      int             `json:"last_skipped_count"`
+	LastPromptTokens      int             `json:"last_prompt_tokens"`
+	LastCachedTokens      int             `json:"last_cached_tokens"`
+	LastCompletionTokens  int             `json:"last_completion_tokens"`
+	TotalPromptTokens     int64           `json:"total_prompt_tokens"`
+	TotalCachedTokens     int64           `json:"total_cached_tokens"`
+	TotalCompletionTokens int64           `json:"total_completion_tokens"`
+	TotalSkippedChats     int64           `json:"total_skipped_chats"`
+	UpdatedAt             time.Time       `json:"updated_at"`
 }
 
 type WhatsAppAIEvent struct {

@@ -162,6 +162,8 @@ export interface AccountAISettings {
   enabled: boolean
   has_openai_key: boolean
   model: string
+  interval_minutes?: number
+  debounce_minutes?: number
   qualified_stage_id?: number | null
   sale_stage_id?: number | null
   base_prompt: string
@@ -172,12 +174,22 @@ export interface AccountAISettings {
   last_analyzed_count?: number
   last_qualified_count?: number
   last_sales_count?: number
+  last_skipped_count?: number
+  last_prompt_tokens?: number
+  last_cached_tokens?: number
+  last_completion_tokens?: number
+  total_prompt_tokens?: number
+  total_cached_tokens?: number
+  total_completion_tokens?: number
+  total_skipped_chats?: number
   updated_at: string
 }
 
 export interface AccountAISettingsInput {
   enabled: boolean
   model?: string
+  interval_minutes?: number
+  debounce_minutes?: number
   qualified_stage_id?: number | null
   sale_stage_id?: number | null
   base_prompt: string
@@ -210,8 +222,13 @@ export interface WhatsAppAIRunSummary {
   analyzed_chats: number
   qualifications: number
   sales: number
-  errors?: number
+  skipped_prefilter?: number
+  skipped_debounce?: number
   skipped_media?: number
+  prompt_tokens?: number
+  cached_tokens?: number
+  completion_tokens?: number
+  errors?: number
   last_error?: string
 }
 

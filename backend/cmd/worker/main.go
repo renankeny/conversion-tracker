@@ -184,7 +184,6 @@ func main() {
 			Notify:   notifySvc,
 			Redis:    rdb,
 		},
-		Interval: 15 * time.Minute,
 	}
 	go aiScheduler.Run(ctx)
 

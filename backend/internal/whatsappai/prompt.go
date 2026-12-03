@@ -54,33 +54,16 @@ func EffectiveBasePrompt(custom string) string {
 	return DefaultBasePrompt
 }
 
-func BuildSystemPrompt(
-	basePrompt string,
-	rules []domain.AILearnedRule,
-	alreadyQualified bool,
-	priorSales []repo.PriorPurchaseRef,
-	lastAnalyzedMsgID int64,
-) string {
+// BuildStaticSystemPrompt gera um system prompt 100% estável por conta,
+// maximizando o aproveitamento automático de Prompt Caching da OpenAI entre chats.
+func BuildStaticSystemPrompt(basePrompt string, rules []domain.AILearnedRule) string {
 	var sb strings.Builder
 	sb.WriteString(EffectiveBasePrompt(basePrompt))
 	sb.WriteString("\n\n--- DIRETRIZES TÉCNICAS OBRIGATÓRIAS ---\n")
-	if alreadyQualified {
-		sb.WriteString("- ESTE LEAD JÁ FOI QUALIFICADO ANTERIORMENTE. Retorne obrigatoriamente qualified.is_qualified = false e avalie APENAS se surgiram NOVAS vendas confirmadas.\n")
-	} else {
-		sb.WriteString("- Este lead ainda não foi qualificado. Avalie tanto a qualificação (qualified) quanto eventuais vendas confirmadas (new_sales).\n")
-	}
-	if lastAnalyzedMsgID > 0 {
-		fmt.Fprintf(&sb, "- Mensagens com ID <= %d servem apenas de contexto histórico; vendas novas devem ter evidência conclusiva nas mensagens novas (ID > %d).\n", lastAnalyzedMsgID, lastAnalyzedMsgID)
-	}
-	sb.WriteString("- Para cada imagem ou PDF inédito anexado nesta análise, inclua em media_summaries um resumo objetivo (ex.: 'Comprovante PIX pago R$ 297,00' ou 'Foto de dúvida sobre produto') com o respectivo message_id.\n")
-
-	if len(priorSales) > 0 {
-		sb.WriteString("\n--- VENDAS JÁ REGISTRADAS NESTA CONVERSA (NÃO REPETIR) ---\n")
-		for _, p := range priorSales {
-			fmt.Fprintf(&sb, "- Fonte: %s | MsgID: %d | Valor: %.2f | Data: %s\n",
-				p.Source, p.MessageID, p.Amount, p.CreatedAt.Format("02/01/2006 15:04"))
-		}
-	}
+	sb.WriteString("- Respeite rigorosamente o bloco ESTADO DO LEAD informado no início da conversa.\n")
+	sb.WriteString("- Se o estado indicar que o lead JÁ FOI QUALIFICADO, retorne obrigatoriamente qualified.is_qualified = false e avalie apenas vendas NOVAS confirmadas.\n")
+	sb.WriteString("- Mensagens anteriores ao cursor servem apenas como contexto imediato; vendas novas devem ter evidência conclusiva nas mensagens marcadas com [NOVA].\n")
+	sb.WriteString("- Para cada imagem ou PDF inédito anexado nesta análise, inclua em media_summaries um resumo curto e objetivo (ex.: 'Comprovante PIX pago R$ 297,00' ou 'Foto de dúvida') com o respectivo message_id.\n")
 
 	if len(rules) > 0 {
 		sb.WriteString("\n--- REGRAS APRENDIDAS COM CONTESTAÇÕES DO ADMIN (PRIORIDADE MÁXIMA) ---\n")
@@ -99,6 +82,39 @@ func BuildSystemPrompt(
 			fmt.Fprintf(&sb, "%d. [%s] %s\n", i+1, label, strings.TrimSpace(r.Rule))
 		}
 	}
+	return sb.String()
+}
+
+// BuildChatContextHeader gera o bloco variável por conversa, enviado no início da mensagem user
+// para manter o system prompt imutável e cacheável na OpenAI.
+func BuildChatContextHeader(
+	alreadyQualified bool,
+	qualifiedSummary string,
+	priorSales []repo.PriorPurchaseRef,
+	lastAnalyzedMsgID int64,
+) string {
+	var sb strings.Builder
+	sb.WriteString("ESTADO DO LEAD NESTA CONVERSA:\n")
+	if alreadyQualified {
+		sb.WriteString("- STATUS: ESTE LEAD JÁ FOI QUALIFICADO ANTERIORMENTE. Retorne qualified.is_qualified = false e avalie APENAS novas vendas confirmadas.\n")
+		if s := strings.TrimSpace(qualifiedSummary); s != "" {
+			fmt.Fprintf(&sb, "- RESUMO DA QUALIFICAÇÃO ANTERIOR: %s\n", truncateChatText(s, 200))
+		}
+	}
+	if !alreadyQualified {
+		sb.WriteString("- STATUS: Lead ainda não qualificado. Avalie qualificação (qualified) e eventuais vendas confirmadas (new_sales).\n")
+	}
+	if lastAnalyzedMsgID > 0 {
+		fmt.Fprintf(&sb, "- CURSOR ANTERIOR: Mensagens com ID <= %d são contexto; foque nas mensagens [NOVA] (ID > %d).\n", lastAnalyzedMsgID, lastAnalyzedMsgID)
+	}
+	if len(priorSales) > 0 {
+		sb.WriteString("- VENDAS JÁ REGISTRADAS (NÃO REPETIR):\n")
+		for _, p := range priorSales {
+			fmt.Fprintf(&sb, "  * Fonte: %s | MsgID: %d | Valor: %.2f | Data: %s\n",
+				p.Source, p.MessageID, p.Amount, p.CreatedAt.Format("02/01/2006 15:04"))
+		}
+	}
+	sb.WriteString("\n")
 	return sb.String()
 }
 
@@ -156,4 +172,3 @@ func responseJSONSchema() map[string]any {
 		},
 	}
 }
-

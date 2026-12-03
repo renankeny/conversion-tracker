@@ -10,23 +10,30 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 )
 
-func TestBuildSystemPrompt_IncludesContestRulesAndQualificationGuard(t *testing.T) {
+func TestBuildStaticSystemPromptAndChatHeader_SeparatesStaticAndDynamicContext(t *testing.T) {
 	rules := []domain.AILearnedRule{
 		{ID: "r_1", EventType: domain.AIEventPurchase, Rule: "Print de carrinho sem comprovante pago não é venda."},
 	}
 	priorSales := []repo.PriorPurchaseRef{
 		{Source: "ia", MessageID: 42, Amount: 297.00, CreatedAt: time.Date(2026, 11, 13, 10, 30, 0, 0, time.UTC)},
 	}
-	out := BuildSystemPrompt("", rules, true, priorSales, 45)
+	sys := BuildStaticSystemPrompt("", rules)
+	if !strings.Contains(sys, "Print de carrinho sem comprovante pago não é venda.") {
+		t.Fatal("expected contested rule to be injected into static system prompt")
+	}
+	if strings.Contains(sys, "297.00") {
+		t.Fatal("static system prompt must not include per-chat prior sales so Prompt Caching stays valid")
+	}
 
-	if !strings.Contains(out, "ESTE LEAD JÁ FOI QUALIFICADO ANTERIORMENTE") {
-		t.Fatal("expected already-qualified guard in system prompt")
+	hdr := BuildChatContextHeader(true, "Lead pediu link do plano anual", priorSales, 45)
+	if !strings.Contains(hdr, "ESTE LEAD JÁ FOI QUALIFICADO ANTERIORMENTE") {
+		t.Fatal("expected already-qualified guard in chat context header")
 	}
-	if !strings.Contains(out, "Print de carrinho sem comprovante pago não é venda.") {
-		t.Fatal("expected contested rule to be injected into system prompt")
+	if !strings.Contains(hdr, "Lead pediu link do plano anual") {
+		t.Fatal("expected qualification summary in chat context header")
 	}
-	if !strings.Contains(out, "297.00") {
-		t.Fatal("expected prior sale reference in system prompt")
+	if !strings.Contains(hdr, "297.00") {
+		t.Fatal("expected prior sale reference in chat context header")
 	}
 }
 
@@ -99,8 +106,16 @@ func TestOpenAIErrorClassificationAndModels(t *testing.T) {
 	if got := normalizeModelName("gpt-4.1-mini"); got != "gpt-4.1-mini" {
 		t.Fatalf("expected gpt-4.1-mini, got %q", got)
 	}
+	if got := normalizeModelName("gpt-4.1-nano"); got != "gpt-4.1-nano" {
+		t.Fatalf("expected gpt-4.1-nano, got %q", got)
+	}
 	if got := normalizeModelName("unknown-model"); got != "gpt-4o-mini" {
 		t.Fatalf("expected fallback gpt-4o-mini, got %q", got)
+	}
+	longText := strings.Repeat("a", 500) + " valor final R$ 497,00"
+	trunc := truncateChatText(longText, 120)
+	if !strings.Contains(trunc, "497,00") || len([]rune(trunc)) > 130 {
+		t.Fatalf("expected truncateChatText to preserve tail and cap length, got %q", trunc)
 	}
 }
 

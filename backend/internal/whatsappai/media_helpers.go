@@ -20,9 +20,26 @@ const (
 	maxAudioBytes        = 20 * 1024 * 1024
 	maxImageBytes        = 8 * 1024 * 1024
 	maxPDFBytes          = 12 * 1024 * 1024
-	maxImagesPerAnalysis = 6
-	maxPDFsPerAnalysis   = 4
+	maxImagesPerAnalysis = 4
+	maxPDFsPerAnalysis   = 3
 )
+
+func truncateChatText(raw string, maxRunes int) string {
+	clean := strings.TrimSpace(raw)
+	if maxRunes <= 0 {
+		return clean
+	}
+	runes := []rune(clean)
+	if len(runes) <= maxRunes {
+		return clean
+	}
+	head := (maxRunes * 2) / 3
+	tail := maxRunes - head - 5
+	if tail < 20 {
+		return string(runes[:maxRunes]) + "..."
+	}
+	return strings.TrimSpace(string(runes[:head])) + " ... " + strings.TrimSpace(string(runes[len(runes)-tail:]))
+}
 
 func readMinIOBytes(ctx context.Context, st *storage.MediaStorage, key string, maxBytes int64) ([]byte, string, error) {
 	if st == nil || !st.Enabled() || strings.TrimSpace(key) == "" {

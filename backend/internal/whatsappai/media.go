@@ -13,11 +13,19 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/storage"
 )
 
+const (
+	maxTextMessageRunes     = 600
+	maxOldAudioRunes        = 350
+	maxNewAudioRunes        = 1200
+	analyzedMediaMarkerText = "[Mídia analisada]"
+)
+
 type multimodalBuild struct {
-	Parts          []map[string]any
-	NoPDFParts     []map[string]any
-	HasPDF         bool
-	RetryCursorCap int64
+	Parts            []map[string]any
+	NoPDFParts       []map[string]any
+	HasPDF           bool
+	RetryCursorCap   int64
+	AttachedMediaIDs []int64
 }
 
 func buildMultimodalUserParts(
@@ -27,12 +35,18 @@ func buildMultimodalUserParts(
 	waRepo *repo.WhatsAppRepo,
 	msgs []*domain.WhatsAppMessage,
 	lastAnalyzedMsgID int64,
+	alreadyQualified bool,
+	contextHeader string,
 ) multimodalBuild {
 	var transcriptLines strings.Builder
+	if strings.TrimSpace(contextHeader) != "" {
+		transcriptLines.WriteString(contextHeader)
+	}
 	transcriptLines.WriteString("HISTÓRICO CRONOLÓGICO DA CONVERSA NO WHATSAPP:\n\n")
 
-	attachments := make([]map[string]any, 0, 6)
-	noPDFAttachments := make([]map[string]any, 0, 6)
+	attachments := make([]map[string]any, 0, maxImagesPerAnalysis*2)
+	noPDFAttachments := make([]map[string]any, 0, maxImagesPerAnalysis*2)
+	attachedMediaIDs := make([]int64, 0, maxImagesPerAnalysis+maxPDFsPerAnalysis)
 	imgCount, pdfCount := 0, 0
 	var retryCursorCap int64
 
@@ -50,54 +64,46 @@ func buildMultimodalUserParts(
 
 		switch m.MessageType {
 		case "video", "sticker":
-			if strings.TrimSpace(m.Content) != "" {
-				fmt.Fprintf(&transcriptLines, "%s[%s com legenda]: %s\n", header, m.MessageType, strings.TrimSpace(m.Content))
-			} else if m.MessageType == "video" {
+			caption := truncateChatText(m.Content, maxTextMessageRunes)
+			if caption != "" {
+				fmt.Fprintf(&transcriptLines, "%s[%s com legenda]: %s\n", header, m.MessageType, caption)
+				continue
+			}
+			if m.MessageType == "video" {
 				fmt.Fprintf(&transcriptLines, "%s[Vídeo enviado]\n", header)
 			}
 		case "audio":
-			text := strings.TrimSpace(m.AITranscript)
-			if text == "" && m.MediaStatus == domain.MediaStatusReady && m.MediaObjectKey != "" {
-				mimeVal := ""
-				if m.MediaMimeType != nil {
-					mimeVal = *m.MediaMimeType
-				}
-				if data, objMime, err := readMinIOBytes(ctx, st, m.MediaObjectKey, maxAudioBytes); err == nil && len(data) > 0 {
-					fname := audioFilenameForMime(firstStr(mimeVal, objMime), m.MediaFilename)
-					if tr, terr := transcribeAudioOpenAI(ctx, apiKey, data, fname); terr == nil && tr != "" {
-						text = tr
-						m.AITranscript = tr
-						if waRepo != nil {
-							_ = waRepo.SaveMessageAITranscript(ctx, m.ID, tr)
-						}
-					} else if terr != nil {
-						slog.Warn("whatsapp ai whisper transcription failed", "msg_id", m.ID, "error", terr)
-						if isNew && (m.CreatedAt.IsZero() || time.Since(m.CreatedAt) <= 2*time.Hour) && (retryCursorCap == 0 || m.ID-1 < retryCursorCap) {
-							retryCursorCap = m.ID - 1
-						}
-					}
-				}
-			}
+			text := resolveAudioTranscript(ctx, apiKey, st, waRepo, m, isNew, &retryCursorCap)
 			if text != "" {
-				fmt.Fprintf(&transcriptLines, "%s[Áudio transcrito]: %s\n", header, text)
-			} else {
-				fmt.Fprintf(&transcriptLines, "%s[Áudio enviado]\n", header)
+				limit := maxOldAudioRunes
+				if isNew {
+					limit = maxNewAudioRunes
+				}
+				fmt.Fprintf(&transcriptLines, "%s[Áudio transcrito]: %s\n", header, truncateChatText(text, limit))
+				continue
 			}
+			fmt.Fprintf(&transcriptLines, "%s[Áudio enviado]\n", header)
 		case "image":
-			caption := strings.TrimSpace(m.Content)
-			if imgCount < maxImagesPerAnalysis && shouldAttachMedia(m, isNew) {
+			caption := truncateChatText(m.Content, maxTextMessageRunes)
+			skipOutboundPromo := alreadyQualified && m.IsFromMe && !containsSaleSignal(caption)
+			if !skipOutboundPromo && imgCount < maxImagesPerAnalysis && shouldAttachMedia(m, isNew) {
 				if data, objMime, err := readMinIOBytes(ctx, st, m.MediaObjectKey, maxImageBytes); err == nil && len(data) > 0 {
 					dataURL := "data:" + normalizeImageMime(m.MediaMimeType, objMime) + ";base64," + base64.StdEncoding.EncodeToString(data)
+					detail := "auto"
+					if m.IsFromMe {
+						detail = "low"
+					}
 					lbl := map[string]any{"type": "text", "text": fmt.Sprintf("Imagem anexada referente à Msg #%d (%s):", m.ID, role)}
-					img := map[string]any{"type": "image_url", "image_url": map[string]any{"url": dataURL, "detail": "auto"}}
+					img := map[string]any{"type": "image_url", "image_url": map[string]any{"url": dataURL, "detail": detail}}
 					attachments = append(attachments, lbl, img)
 					noPDFAttachments = append(noPDFAttachments, lbl, img)
+					attachedMediaIDs = append(attachedMediaIDs, m.ID)
 					imgCount++
 				}
 			}
 			desc := "[Imagem enviada"
 			if m.AITranscript != "" && !isNew {
-				desc += " — resumo anterior: " + m.AITranscript
+				desc += " - resumo anterior: " + truncateChatText(m.AITranscript, 240)
 			}
 			desc += "]"
 			if caption != "" {
@@ -105,7 +111,7 @@ func buildMultimodalUserParts(
 			}
 			fmt.Fprintf(&transcriptLines, "%s%s\n", header, desc)
 		case "document":
-			caption := strings.TrimSpace(m.Content)
+			caption := truncateChatText(m.Content, maxTextMessageRunes)
 			if isPDFMessage(m) && pdfCount < maxPDFsPerAnalysis && shouldAttachMedia(m, isNew) {
 				if data, _, err := readMinIOBytes(ctx, st, m.MediaObjectKey, maxPDFBytes); err == nil && len(data) > 0 {
 					fname := strings.TrimSpace(m.MediaFilename)
@@ -117,12 +123,13 @@ func buildMultimodalUserParts(
 						map[string]any{"type": "text", "text": fmt.Sprintf("Documento PDF anexado referente à Msg #%d (%s, %s):", m.ID, role, fname)},
 						map[string]any{"type": "file", "file": map[string]any{"filename": fname, "file_data": dataURL}},
 					)
+					attachedMediaIDs = append(attachedMediaIDs, m.ID)
 					pdfCount++
 				}
 			}
 			desc := fmt.Sprintf("[Documento %s", firstStr(m.MediaFilename, "anexo"))
 			if m.AITranscript != "" && !isNew {
-				desc += " — resumo anterior: " + m.AITranscript
+				desc += " - resumo anterior: " + truncateChatText(m.AITranscript, 240)
 			}
 			desc += "]"
 			if caption != "" {
@@ -130,8 +137,8 @@ func buildMultimodalUserParts(
 			}
 			fmt.Fprintf(&transcriptLines, "%s%s\n", header, desc)
 		default:
-			if strings.TrimSpace(m.Content) != "" {
-				fmt.Fprintf(&transcriptLines, "%s%s\n", header, strings.TrimSpace(m.Content))
+			if text := truncateChatText(m.Content, maxTextMessageRunes); text != "" {
+				fmt.Fprintf(&transcriptLines, "%s%s\n", header, text)
 			}
 		}
 	}
@@ -140,9 +147,49 @@ func buildMultimodalUserParts(
 	parts := append([]map[string]any{textPart}, attachments...)
 	noPDFParts := append([]map[string]any{textPart}, noPDFAttachments...)
 	return multimodalBuild{
-		Parts:          parts,
-		NoPDFParts:     noPDFParts,
-		HasPDF:         pdfCount > 0,
-		RetryCursorCap: retryCursorCap,
+		Parts:            parts,
+		NoPDFParts:       noPDFParts,
+		HasPDF:           pdfCount > 0,
+		RetryCursorCap:   retryCursorCap,
+		AttachedMediaIDs: attachedMediaIDs,
 	}
+}
+
+func resolveAudioTranscript(
+	ctx context.Context,
+	apiKey string,
+	st *storage.MediaStorage,
+	waRepo *repo.WhatsAppRepo,
+	m *domain.WhatsAppMessage,
+	isNew bool,
+	retryCursorCap *int64,
+) string {
+	text := strings.TrimSpace(m.AITranscript)
+	if text != "" || m.MediaStatus != domain.MediaStatusReady || m.MediaObjectKey == "" {
+		return text
+	}
+	mimeVal := ""
+	if m.MediaMimeType != nil {
+		mimeVal = *m.MediaMimeType
+	}
+	data, objMime, err := readMinIOBytes(ctx, st, m.MediaObjectKey, maxAudioBytes)
+	if err != nil || len(data) == 0 {
+		return ""
+	}
+	fname := audioFilenameForMime(firstStr(mimeVal, objMime), m.MediaFilename)
+	tr, terr := transcribeAudioOpenAI(ctx, apiKey, data, fname)
+	if terr != nil {
+		slog.Warn("whatsapp ai whisper transcription failed", "msg_id", m.ID, "error", terr)
+		if isNew && (m.CreatedAt.IsZero() || time.Since(m.CreatedAt) <= 2*time.Hour) && (*retryCursorCap == 0 || m.ID-1 < *retryCursorCap) {
+			*retryCursorCap = m.ID - 1
+		}
+		return ""
+	}
+	if tr != "" {
+		m.AITranscript = tr
+		if waRepo != nil {
+			_ = waRepo.SaveMessageAITranscript(ctx, m.ID, tr)
+		}
+	}
+	return tr
 }

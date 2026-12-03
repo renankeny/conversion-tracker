@@ -24,10 +24,13 @@ func NewWhatsAppAIRepo(pool *pgxpool.Pool) *WhatsAppAIRepo {
 }
 
 func (r *WhatsAppAIRepo) GetSettings(ctx context.Context, accountID int64) (*domain.AccountAISettings, error) {
+	globalCfg, _ := r.GetGlobalConfig(ctx)
 	s := &domain.AccountAISettings{
-		AccountID:    accountID,
-		Model:        "gpt-4o-mini",
-		LearnedRules: []domain.AILearnedRule{},
+		AccountID:       accountID,
+		Model:           "gpt-4o-mini",
+		IntervalMinutes: globalCfg.IntervalMinutes,
+		DebounceMinutes: globalCfg.DebounceMinutes,
+		LearnedRules:    []domain.AILearnedRule{},
 	}
 	var rulesRaw []byte
 	err := r.pool.QueryRow(ctx, `
@@ -35,6 +38,10 @@ func (r *WhatsAppAIRepo) GetSettings(ctx context.Context, accountID int64) (*dom
 		       qualified_stage_id, sale_stage_id, base_prompt, learned_rules,
 		       last_run_at, COALESCE(last_error, ''),
 		       COALESCE(last_analyzed_count, 0), COALESCE(last_qualified_count, 0), COALESCE(last_sales_count, 0),
+		       COALESCE(last_skipped_count, 0),
+		       COALESCE(last_prompt_tokens, 0), COALESCE(last_cached_tokens, 0), COALESCE(last_completion_tokens, 0),
+		       COALESCE(total_prompt_tokens, 0), COALESCE(total_cached_tokens, 0), COALESCE(total_completion_tokens, 0),
+		       COALESCE(total_skipped_chats, 0),
 		       updated_at
 		FROM account_ai_settings
 		WHERE account_id = $1
@@ -43,6 +50,10 @@ func (r *WhatsAppAIRepo) GetSettings(ctx context.Context, accountID int64) (*dom
 		&s.QualifiedStageID, &s.SaleStageID, &s.BasePrompt, &rulesRaw,
 		&s.LastRunAt, &s.LastError,
 		&s.LastAnalyzedCount, &s.LastQualifiedCount, &s.LastSalesCount,
+		&s.LastSkippedCount,
+		&s.LastPromptTokens, &s.LastCachedTokens, &s.LastCompletionTokens,
+		&s.TotalPromptTokens, &s.TotalCachedTokens, &s.TotalCompletionTokens,
+		&s.TotalSkippedChats,
 		&s.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -172,23 +183,12 @@ func (r *WhatsAppAIRepo) TouchLastRun(ctx context.Context, accountID int64) erro
 }
 
 func (r *WhatsAppAIRepo) RecordRunResult(ctx context.Context, accountID int64, analyzed, qualified, sales int, lastErr string) error {
-	msg := strings.TrimSpace(lastErr)
-	if len(msg) > 500 {
-		msg = msg[:500]
-	}
-	_, err := r.pool.Exec(ctx, `
-		INSERT INTO account_ai_settings (
-			account_id, last_run_at, last_error, last_analyzed_count, last_qualified_count, last_sales_count, updated_at
-		)
-		VALUES ($1, NOW(), $2, $3, $4, $5, NOW())
-		ON CONFLICT (account_id) DO UPDATE SET
-			last_run_at          = NOW(),
-			last_error           = EXCLUDED.last_error,
-			last_analyzed_count  = EXCLUDED.last_analyzed_count,
-			last_qualified_count = EXCLUDED.last_qualified_count,
-			last_sales_count     = EXCLUDED.last_sales_count
-	`, accountID, msg, analyzed, qualified, sales)
-	return err
+	return r.RecordRunTelemetry(ctx, accountID, AIRunTelemetry{
+		Analyzed:  analyzed,
+		Qualified: qualified,
+		Sales:     sales,
+		LastError: lastErr,
+	})
 }
 
 // RevokeDispatchedAIEvent estorna o evento da IA em sent_events (status = 'contested')
@@ -220,7 +220,8 @@ func (r *WhatsAppAIRepo) RevokeDispatchedAIEvent(ctx context.Context, accountID 
 	var sentDec, failedDec int64
 	if hadSent {
 		sentDec = 1
-	} else if hadFailed {
+	}
+	if !hadSent && hadFailed {
 		failedDec = 1
 	}
 	bucket := createdAt.UTC().Truncate(time.Hour)

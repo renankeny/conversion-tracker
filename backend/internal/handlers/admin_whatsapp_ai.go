@@ -2,21 +2,16 @@ package handlers
 
 import (
 	"encoding/json"
-	"errors"
 	"log/slog"
 	"net/http"
-	"strconv"
 	"strings"
 
-	"github.com/go-chi/chi/v5"
 	"github.com/redis/go-redis/v9"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/auth"
-	"github.com/renankeny/conversion-tracker/backend/internal/cache"
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 	"github.com/renankeny/conversion-tracker/backend/internal/whatsappai"
-	"github.com/renankeny/conversion-tracker/backend/internal/wshub"
 )
 
 type AdminWhatsAppAI struct {
@@ -60,6 +55,8 @@ func (h *AdminWhatsAppAI) GetSettings(w http.ResponseWriter, r *http.Request) {
 type updateAISettingsInput struct {
 	Enabled          bool                   `json:"enabled"`
 	Model            string                 `json:"model"`
+	IntervalMinutes  *int                   `json:"interval_minutes"`
+	DebounceMinutes  *int                   `json:"debounce_minutes"`
 	QualifiedStageID *int64                 `json:"qualified_stage_id"`
 	SaleStageID      *int64                 `json:"sale_stage_id"`
 	BasePrompt       string                 `json:"base_prompt"`
@@ -89,6 +86,22 @@ func (h *AdminWhatsAppAI) UpdateSettings(w http.ResponseWriter, r *http.Request)
 		slog.Error("load existing whatsapp ai settings failed", "err", err, "account_id", accID)
 		writeError(w, http.StatusInternalServerError, "erro ao carregar configurações da IA")
 		return
+	}
+
+	if in.IntervalMinutes != nil || in.DebounceMinutes != nil {
+		nextInterval := existing.IntervalMinutes
+		if in.IntervalMinutes != nil {
+			nextInterval = *in.IntervalMinutes
+		}
+		nextDebounce := existing.DebounceMinutes
+		if in.DebounceMinutes != nil {
+			nextDebounce = *in.DebounceMinutes
+		}
+		if _, gerr := h.ai.UpsertGlobalConfig(ctx, nextInterval, nextDebounce); gerr != nil {
+			slog.Error("upsert whatsapp ai global config failed", "err", gerr, "account_id", accID)
+			writeError(w, http.StatusInternalServerError, "erro ao salvar frequência global da IA")
+			return
+		}
 	}
 
 	rules := existing.LearnedRules
@@ -155,88 +168,3 @@ func (h *AdminWhatsAppAI) RunNow(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, http.StatusOK, sum)
 }
-
-type contestAIEventInput struct {
-	Reason      string `json:"reason"`
-	AddToPrompt *bool  `json:"add_to_prompt"`
-}
-
-func (h *AdminWhatsAppAI) ContestEvent(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	accID := TenantFromContext(ctx).EffectiveAccountID(0)
-	eventID, err := strconv.ParseInt(chi.URLParam(r, "id"), 10, 64)
-	if err != nil || eventID <= 0 {
-		writeError(w, http.StatusBadRequest, "id inválido")
-		return
-	}
-
-	var userID int64
-	authorEmail := ""
-	if claims, ok := auth.ClaimsFrom(ctx); ok {
-		userID = claims.UserID
-		if u, uerr := h.users.FindByID(ctx, userID); uerr == nil && u != nil {
-			authorEmail = u.Email
-		}
-	}
-
-	var in contestAIEventInput
-	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-		writeError(w, http.StatusBadRequest, "json inválido")
-		return
-	}
-	reason := strings.TrimSpace(in.Reason)
-	if reason == "" {
-		writeError(w, http.StatusBadRequest, "informe o motivo da contestação")
-		return
-	}
-	addRule := true
-	if in.AddToPrompt != nil {
-		addRule = *in.AddToPrompt
-	}
-
-	ev, err := h.ai.ContestAIEvent(ctx, accID, eventID, userID, reason, addRule, authorEmail)
-	if err != nil {
-		if errors.Is(err, repo.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "evento de IA não encontrado ou já contestado")
-			return
-		}
-		slog.Error("contest whatsapp ai event failed", "err", err, "account_id", accID, "event_id", eventID)
-		writeError(w, http.StatusInternalServerError, "erro ao contestar evento de IA")
-		return
-	}
-
-	if ev.DispatchedEventID != "" {
-		h.ai.RevokeDispatchedAIEvent(ctx, accID, ev.DispatchedEventID)
-	}
-	if ev.EventType == domain.AIEventQualified {
-		_ = h.ai.SetChatAIQualified(ctx, ev.ChatID, false)
-	}
-	crmReverted := false
-	if ev.CRMLeadID != nil && *ev.CRMLeadID > 0 {
-		crmReverted = h.ai.RevertCRMLeadStage(ctx, accID, *ev.CRMLeadID, ev.CRMNewStageID, ev.CRMPrevStageID, ev.CRMPrevValue)
-	}
-
-	if h.rdb != nil {
-		cache.BumpDashboardVersion(ctx, h.rdb, accID)
-		if ev.DispatchedEventID != "" {
-			wshub.PublishCustom(ctx, h.rdb, accID, "events_updated", map[string]any{
-				"action":   "contested",
-				"event_id": ev.DispatchedEventID,
-			})
-		}
-		wshub.PublishCustom(ctx, h.rdb, accID, "whatsapp_ai_event", map[string]any{
-			"chat_id":         ev.ChatID,
-			"crm_lead_id":     ev.CRMLeadID,
-			"tracked_user_id": ev.TrackedUserID,
-			"ai_event":        ev,
-		})
-		if crmReverted {
-			wshub.PublishCustom(ctx, h.rdb, accID, "crm_updated", map[string]any{
-				"action":  "whatsapp_ai_contested",
-				"lead_id": ev.CRMLeadID,
-			})
-		}
-	}
-	writeJSON(w, http.StatusOK, ev)
-}
-
