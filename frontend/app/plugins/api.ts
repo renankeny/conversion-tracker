@@ -1,12 +1,19 @@
 import { watch } from 'vue'
 import type { $Fetch } from 'ofetch'
-import type { AdminUser } from '#shared/types'
+import type { AccessSuspendedState, AdminUser } from '#shared/types'
 import type { ServiceNoticeState } from '~/composables/useSetup'
 import { useAuthStore } from '~/stores/useAuthStore'
 import { useDashboardStore, type DashboardTrafficSource, type PeriodValue } from '~/stores/useDashboardStore'
 import { useTenantStore } from '~/stores/useTenantStore'
 import { useThemeStore } from '~/stores/useThemeStore'
-import { setBrowserCookie, getBrowserCookie } from '~/utils/cookies'
+import {
+  MAX_USER_COOKIE_BYTES,
+  PERSISTENT_COOKIE_MAX_AGE,
+  getBrowserCookie,
+  resolveSafeRedirect,
+  resolveTokenMaxAge,
+  setBrowserCookie,
+} from '~/utils/cookies'
 
 function buildNormalizedError(status: number | undefined, data: unknown, fallback: string): Error & { statusCode?: number; data?: unknown } {
   const errField = data && typeof data === 'object' ? (data as Record<string, unknown>).error : undefined
@@ -29,26 +36,34 @@ export default defineNuxtPlugin({
     const apiBase = serverInternalBase || String(config.public.apiUrl)
     const ssrTimeout = import.meta.server ? 5000 : undefined
     const serviceNotice = useState<ServiceNoticeState | null>('platform_service_notice', () => null)
+    const accessSuspended = useState<AccessSuspendedState | null>('access_suspended', () => null)
 
     const authStore = useAuthStore()
     const tenantStore = useTenantStore()
     const themeStore = useThemeStore()
     const dashboardStore = useDashboardStore()
 
-    const authTokenCookie = useCookie<string | null>('auth_token')
-    const authUserCookie = useCookie<AdminUser | null>('auth_user')
-    const activeAccountCookie = useCookie<string | null>('active_account_id')
-    const tfThemeCookie = useCookie<string | null>('tf_theme', { default: () => null, sameSite: 'lax' })
-    const legacyThemeCookie = useCookie<string | null>('theme', { default: () => 'dark', sameSite: 'lax' })
-    const dashPeriodCookie = useCookie<PeriodValue>('tf_dashboard_period', { default: () => 'today' })
-    const dashFromCookie = useCookie<string>('tf_dashboard_custom_from', { default: () => '' })
-    const dashToCookie = useCookie<string>('tf_dashboard_custom_to', { default: () => '' })
-    const dashPixelCookie = useCookie<string>('tf_dashboard_selected_pixel', { default: () => '' })
-    const dashSourceCookie = useCookie<DashboardTrafficSource>('tf_dashboard_source', { default: () => 'all' })
-    const dashPrivacyCookie = useCookie<string | null>('tf_dashboard_privacy', { default: () => null })
+    const persistentCookieOpts = { path: '/', sameSite: 'lax' as const, maxAge: PERSISTENT_COOKIE_MAX_AGE }
+    const authTokenCookie = useCookie<string | null>('auth_token', persistentCookieOpts)
+    const authUserCookie = useCookie<AdminUser | null>('auth_user', persistentCookieOpts)
+    const activeAccountCookie = useCookie<string | null>('active_account_id', persistentCookieOpts)
+    const tfThemeCookie = useCookie<string | null>('tf_theme', { ...persistentCookieOpts, default: () => null })
+    const legacyThemeCookie = useCookie<string | null>('theme', { ...persistentCookieOpts, default: () => 'dark' })
+    const dashPeriodCookie = useCookie<PeriodValue>('tf_dashboard_period', { ...persistentCookieOpts, default: () => 'today' })
+    const dashFromCookie = useCookie<string>('tf_dashboard_custom_from', { ...persistentCookieOpts, default: () => '' })
+    const dashToCookie = useCookie<string>('tf_dashboard_custom_to', { ...persistentCookieOpts, default: () => '' })
+    const dashPixelCookie = useCookie<string>('tf_dashboard_selected_pixel', { ...persistentCookieOpts, default: () => '' })
+    const dashSourceCookie = useCookie<DashboardTrafficSource>('tf_dashboard_source', { ...persistentCookieOpts, default: () => 'all' })
+    const dashPrivacyCookie = useCookie<string | null>('tf_dashboard_privacy', { ...persistentCookieOpts, default: () => null })
 
     authStore.hydrate(authTokenCookie.value, authUserCookie.value)
     tenantStore.hydrate(activeAccountCookie.value)
+
+    // Mantém o ref do Nuxt useCookie sincronizado imediatamente caso o token tenha vindo do localStorage
+    if (import.meta.client && authStore.token && authTokenCookie.value !== authStore.token) {
+      authTokenCookie.value = authStore.token
+      setBrowserCookie('auth_token', authStore.token, resolveTokenMaxAge(authStore.token))
+    }
 
     const resolvedTheme = tfThemeCookie.value || legacyThemeCookie.value || 'dark'
     themeStore.hydrate(resolvedTheme)
@@ -65,10 +80,28 @@ export default defineNuxtPlugin({
       privacyMode: dashPrivacyCookie.value === '1',
     })
 
-    // Mantém os refs do useCookie sincronizados com as stores para middlewares Nuxt
-    watch(() => authStore.token, (val) => { authTokenCookie.value = val })
-    watch(() => authStore.user, (val) => { authUserCookie.value = val })
-    watch(() => tenantStore.activeAccountId, (val) => { activeAccountCookie.value = val })
+    // Mantém os refs do useCookie sincronizados preservando Max-Age real do JWT (nunca degradar para cookie de sessão)
+    watch(() => authStore.token, (val) => {
+      authTokenCookie.value = val
+      if (import.meta.client) {
+        setBrowserCookie('auth_token', val, val ? resolveTokenMaxAge(val) : 0)
+      }
+    })
+    watch(() => authStore.user, (val) => {
+      const serialized = val ? JSON.stringify(val) : ''
+      if (!val || serialized.length <= MAX_USER_COOKIE_BYTES) {
+        authUserCookie.value = val
+      }
+      if (import.meta.client) {
+        setBrowserCookie('auth_user', val && serialized.length <= MAX_USER_COOKIE_BYTES ? serialized : null, resolveTokenMaxAge(authStore.token))
+      }
+    })
+    watch(() => tenantStore.activeAccountId, (val) => {
+      activeAccountCookie.value = val
+      if (import.meta.client) {
+        setBrowserCookie('active_account_id', val, resolveTokenMaxAge(authStore.token))
+      }
+    })
     watch(() => themeStore.theme, (val) => {
       tfThemeCookie.value = val
       legacyThemeCookie.value = val
@@ -152,7 +185,15 @@ export default defineNuxtPlugin({
         if (status === 423 && data?.service_notice?.active) {
           serviceNotice.value = data.service_notice
           authStore.clearSession()
-        } else if (
+          throw buildNormalizedError(status, data, response.statusText)
+        }
+
+        if (status === 403 && data?.access_suspended?.active) {
+          accessSuspended.value = data.access_suspended
+          throw buildNormalizedError(status, data, response.statusText)
+        }
+
+        if (
           status === 401 &&
           !urlStr.includes('/admin/login') &&
           !urlStr.includes('/admin/logout')
@@ -168,7 +209,8 @@ export default defineNuxtPlugin({
             if (import.meta.client) {
               const path = window.location.pathname
               if (!path.startsWith('/login') && !path.startsWith('/setup') && !path.startsWith('/cliente')) {
-                void navigateTo('/login', { replace: true })
+                const full = resolveSafeRedirect(`${path}${window.location.search}`, '')
+                void navigateTo(full && full !== '/' ? { path: '/login', query: { redirect: full } } : '/login', { replace: true })
               }
             }
           }

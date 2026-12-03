@@ -5,66 +5,16 @@ import (
 	"encoding/json"
 	"fmt"
 	"log/slog"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/hibiken/asynq"
-	"github.com/redis/go-redis/v9"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/evolution"
 	"github.com/renankeny/conversion-tracker/backend/internal/util"
 	"github.com/renankeny/conversion-tracker/backend/internal/wshub"
 )
-
-const (
-	whatsappDisconnectGracePeriod = 35 * time.Second
-	whatsappPendingDiscKeyPrefix  = "wa:disc_pending:"
-	whatsappPendingDiscTTL        = 2 * time.Minute
-)
-
-var (
-	pendingDisconnectMem     sync.Map
-	evolutionVerifyRetryWait = 3 * time.Second
-)
-
-func whatsAppPendingDisconnectKey(instanceID int64) string {
-	return fmt.Sprintf("%s%d", whatsappPendingDiscKeyPrefix, instanceID)
-}
-
-func markPendingWhatsAppDisconnect(ctx context.Context, rdb *redis.Client, instanceID, triggeredAtUnix int64) bool {
-	key := whatsAppPendingDisconnectKey(instanceID)
-	if rdb != nil {
-		ok, err := rdb.SetNX(ctx, key, strconv.FormatInt(triggeredAtUnix, 10), whatsappPendingDiscTTL).Result()
-		if err == nil {
-			return ok
-		}
-	}
-	_, loaded := pendingDisconnectMem.LoadOrStore(key, triggeredAtUnix)
-	return !loaded
-}
-
-func hasPendingWhatsAppDisconnect(ctx context.Context, rdb *redis.Client, instanceID int64) bool {
-	key := whatsAppPendingDisconnectKey(instanceID)
-	if rdb != nil {
-		n, err := rdb.Exists(ctx, key).Result()
-		if err == nil {
-			return n > 0
-		}
-	}
-	_, ok := pendingDisconnectMem.Load(key)
-	return ok
-}
-
-func clearPendingWhatsAppDisconnect(ctx context.Context, rdb *redis.Client, instanceID int64) {
-	key := whatsAppPendingDisconnectKey(instanceID)
-	pendingDisconnectMem.Delete(key)
-	if rdb != nil {
-		_ = rdb.Del(ctx, key).Err()
-	}
-}
 
 // isPermanentConnectFailure distingue logout/banimento definitivo de falhas transitórias de socket.
 func isPermanentConnectFailure(raw json.RawMessage) (permanent bool, loggedOut bool) {
@@ -119,12 +69,12 @@ func applyConfirmedWhatsAppDisconnect(ctx context.Context, deps Deps, inst *doma
 	}
 }
 
-// handleEvolutionDisconnectSignal aplica janela de confirmação em quedas transitórias da Evolution Go.
+// handleEvolutionDisconnectSignal aplica janela de confirmação em quedas da Evolution Go.
+// Nota: a Evolution Go emite evento sintético "LoggedOut" (reason: "Logged out") durante
+// toda reconexão interna (ReconnectClient / killChan), por isso LoggedOut também passa pela
+// janela de confirmação ao vivo antes de marcar a instância como desconectada.
 func handleEvolutionDisconnectSignal(ctx context.Context, deps Deps, inst *domain.WhatsAppInstance, event string, raw json.RawMessage) {
 	switch event {
-	case "LoggedOut":
-		applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, true)
-		return
 	case "TemporaryBan":
 		applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, false)
 		return
@@ -139,26 +89,26 @@ func handleEvolutionDisconnectSignal(ctx context.Context, deps Deps, inst *domai
 		return
 	}
 
-	nowUnix := time.Now().Unix()
+	pendingToken := time.Now().UnixNano()
 	if deps.Enqueuer != nil {
-		if !markPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, nowUnix) {
+		if !markPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
 			return
 		}
 		err := deps.Enqueuer.EnqueueWhatsAppDisconnectCheck(ctx, WhatsAppVerifyDisconnectPayload{
 			AccountID:       inst.AccountID,
 			InstanceID:      inst.ID,
 			Event:           event,
-			TriggeredAtUnix: nowUnix,
+			TriggeredAtUnix: pendingToken,
 		}, whatsappDisconnectGracePeriod)
 		if err == nil {
-			slog.Debug("whatsapp transient disconnect queued for confirmation", "instance_id", inst.ID, "event", event)
+			slog.Debug("whatsapp disconnect queued for confirmation", "instance_id", inst.ID, "event", event)
 			return
 		}
 		clearPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID)
 		slog.Warn("whatsapp disconnect check enqueue failed, probing inline", "instance_id", inst.ID, "err", err)
 	}
 
-	verifyAndConfirmEvolutionDisconnect(ctx, deps, inst, event, true)
+	_ = verifyAndConfirmEvolutionDisconnect(ctx, deps, inst, event, 0, true)
 }
 
 func makeWhatsAppVerifyDisconnectHandler(deps Deps) func(context.Context, *asynq.Task) error {
@@ -167,7 +117,7 @@ func makeWhatsAppVerifyDisconnectHandler(deps Deps) func(context.Context, *asynq
 		if err := json.Unmarshal(t.Payload(), &payload); err != nil {
 			return fmt.Errorf("unmarshal whatsapp verify disconnect: %w", err)
 		}
-		if !hasPendingWhatsAppDisconnect(ctx, deps.Redis, payload.InstanceID) {
+		if !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, payload.InstanceID, payload.TriggeredAtUnix) {
 			return nil
 		}
 		if deps.WhatsApp == nil {
@@ -184,16 +134,26 @@ func makeWhatsAppVerifyDisconnectHandler(deps Deps) func(context.Context, *asynq
 		}
 		retryCount, _ := asynq.GetRetryCount(ctx)
 		maxRetry, hasMax := asynq.GetMaxRetry(ctx)
-		allowRetryOnNetErr := !hasMax || retryCount < maxRetry
+		allowRetry := !hasMax || retryCount < maxRetry
 		if inst.IsWAHA() {
-			return verifyAndConfirmWAHADisconnect(ctx, deps, inst, payload.Event, !allowRetryOnNetErr)
+			return verifyAndConfirmWAHADisconnect(ctx, deps, inst, payload.Event, payload.TriggeredAtUnix, !allowRetry)
 		}
-		return verifyAndConfirmEvolutionDisconnect(ctx, deps, inst, payload.Event, !allowRetryOnNetErr)
+		return verifyAndConfirmEvolutionDisconnect(ctx, deps, inst, payload.Event, payload.TriggeredAtUnix, !allowRetry)
 	}
 }
 
-func verifyAndConfirmEvolutionDisconnect(ctx context.Context, deps Deps, inst *domain.WhatsAppInstance, event string, confirmOnNetErr bool) error {
+func isEvolutionProbeConnected(st *evolution.StatusData, info *evolution.InstanceInfo) bool {
+	if st == nil || !st.Connected {
+		return false
+	}
+	return st.LoggedIn || (info != nil && info.Connected)
+}
+
+func verifyAndConfirmEvolutionDisconnect(ctx context.Context, deps Deps, inst *domain.WhatsAppInstance, event string, pendingToken int64, confirmOnNetErr bool) error {
 	if inst.ServerURL == "" || inst.InstanceToken == "" {
+		if pendingToken > 0 && !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
+			return nil
+		}
 		applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, false)
 		return nil
 	}
@@ -203,10 +163,16 @@ func verifyAndConfirmEvolutionDisconnect(ctx context.Context, deps Deps, inst *d
 		if !confirmOnNetErr {
 			return fmt.Errorf("probe evolution status %d: %w", inst.ID, err)
 		}
+		if pendingToken > 0 && !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
+			return nil
+		}
 		applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, false)
 		return nil
 	}
-	if !st.Connected || !st.LoggedIn {
+	target := util.FirstNonEmpty(inst.EvolutionUUID, inst.InstanceName)
+	info, _ := cli.GetInfo(ctx, target)
+
+	if !isEvolutionProbeConnected(st, info) {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -215,10 +181,12 @@ func verifyAndConfirmEvolutionDisconnect(ctx context.Context, deps Deps, inst *d
 		if st2, err2 := cli.GetStatus(ctx, inst.InstanceToken); err2 == nil && st2 != nil {
 			st = st2
 		}
+		if info2, err2 := cli.GetInfo(ctx, target); err2 == nil && info2 != nil {
+			info = info2
+		}
 	}
-	target := util.FirstNonEmpty(inst.EvolutionUUID, inst.InstanceName)
-	info, _ := cli.GetInfo(ctx, target)
-	if st.Connected && (st.LoggedIn || (info != nil && info.Connected)) {
+
+	if isEvolutionProbeConnected(st, info) {
 		clearPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID)
 		ownerBare := util.FirstNonEmpty(NormalizeBareJID(st.MyJID), inst.OwnerJID)
 		profName := util.FirstNonEmpty(strings.TrimSpace(st.Name), inst.ProfileName)
@@ -227,7 +195,17 @@ func verifyAndConfirmEvolutionDisconnect(ctx context.Context, deps Deps, inst *d
 		}
 		return nil
 	}
-	resetSession := info != nil && strings.TrimSpace(info.JID) == "" && !st.LoggedIn && strings.TrimSpace(info.Qrcode) == ""
+
+	if info != nil && info.IsReconnecting() && !confirmOnNetErr {
+		return fmt.Errorf("evolution instance %d reconnecting, deferring confirmation", inst.ID)
+	}
+	if pendingToken > 0 && !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
+		return nil
+	}
+
+	infoHasJID := info != nil && strings.TrimSpace(info.JID) != ""
+	permReason := info != nil && evolution.IsPermanentDisconnectReason(info.DisconnectReason)
+	resetSession := info != nil && !st.LoggedIn && ((permReason) || (!infoHasJID && strings.TrimSpace(info.Qrcode) == ""))
 	applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, resetSession)
 	return nil
 }

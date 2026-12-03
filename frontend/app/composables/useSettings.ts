@@ -26,6 +26,9 @@ export const useSettings = () => {
   const updateAdmin = (id: number, input: UpdateAdminInput): Promise<AdminUser> =>
     api.put<AdminUser>(`/admin/users/${id}`, input)
 
+  const setAdminStatus = (id: number, enabled: boolean, reason = ''): Promise<AdminUser> =>
+    api.post<AdminUser>(`/admin/users/${id}/status`, { enabled, reason })
+
   const deleteAdmin = (id: number): Promise<void> =>
     api.delete<void>(`/admin/users/${id}`, { body: { confirm: true } })
 
@@ -83,6 +86,7 @@ export const useSettings = () => {
     listAdmins,
     createAdmin,
     updateAdmin,
+    setAdminStatus,
     deleteAdmin,
     changeMyPassword,
     geoipStatus,

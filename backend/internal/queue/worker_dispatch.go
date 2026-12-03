@@ -32,6 +32,10 @@ func dispatchSendEventInput(ctx context.Context, deps Deps, in domain.SendEventI
 		slog.Warn("pixel disabled, skipping", "pixel", pixel.Name)
 		return nil
 	}
+	if deps.AccessGuard != nil && !deps.AccessGuard.IsAccountEnabled(ctx, pixel.AccountID) {
+		slog.Debug("account paused, skipping event dispatch", "account_id", pixel.AccountID, "pixel", pixel.Name)
+		return nil
+	}
 
 	now := time.Now()
 	if in.EventTime <= 0 {

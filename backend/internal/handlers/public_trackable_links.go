@@ -32,6 +32,7 @@ type PublicTrackableLinks struct {
 	queue              *queue.Enqueuer
 	urls               *util.URLMapper
 	rdb                *redis.Client
+	accessGuard        *cache.AccessGuard
 	publicAPIURL       string
 	trackingTargetHost string
 }
@@ -59,6 +60,8 @@ func NewPublicTrackableLinks(
 	}
 }
 
+func (h *PublicTrackableLinks) SetAccessGuard(g *cache.AccessGuard) { h.accessGuard = g }
+
 func (h *PublicTrackableLinks) ServeRedirect(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	slug := strings.ToLower(strings.TrimSpace(chi.URLParam(r, "slug")))
@@ -79,6 +82,11 @@ func (h *PublicTrackableLinks) ServeRedirect(w http.ResponseWriter, r *http.Requ
 	}
 	if !link.Enabled {
 		http.NotFound(w, r)
+		return
+	}
+	if h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(ctx, link.AccountID) {
+		w.WriteHeader(http.StatusForbidden)
+		writeUnavailableBridgeHTML(w, link.Name)
 		return
 	}
 

@@ -25,6 +25,7 @@ type TrackerHandler struct {
 	pixels            *repo.PixelRepo
 	branding          *repo.BrandingRepo
 	pixelCache        *cache.PixelCache
+	accessGuard       *cache.AccessGuard
 	loaderTpl         *template.Template
 	trackerTpl        *template.Template
 	trayLoaderTpl     *template.Template
@@ -45,14 +46,10 @@ func NewTracker(p *repo.PixelRepo, fallbackAPIURL string) (*TrackerHandler, erro
 		dst  **template.Template
 		path string
 	}{
-		{&h.loaderTpl, "assets/loader.js.tmpl"},
-		{&h.trackerTpl, "assets/tracker.js.tmpl"},
-		{&h.trayLoaderTpl, "assets/tray-loader.js.tmpl"},
-		{&h.trayTrackerTpl, "assets/tray-tracker.js.tmpl"},
-		{&h.trayTrackerGTMTpl, "assets/tray-tracker-gtm.js.tmpl"},
-		{&h.nuvemLoaderTpl, "assets/nuvemshop-loader.js.tmpl"},
-		{&h.nuvemTrackerTpl, "assets/nuvemshop-tracker.js.tmpl"},
-		{&h.shopifyPixelTpl, "assets/shopify-pixel.js.tmpl"},
+		{&h.loaderTpl, "assets/loader.js.tmpl"}, {&h.trackerTpl, "assets/tracker.js.tmpl"},
+		{&h.trayLoaderTpl, "assets/tray-loader.js.tmpl"}, {&h.trayTrackerTpl, "assets/tray-tracker.js.tmpl"},
+		{&h.trayTrackerGTMTpl, "assets/tray-tracker-gtm.js.tmpl"}, {&h.nuvemLoaderTpl, "assets/nuvemshop-loader.js.tmpl"},
+		{&h.nuvemTrackerTpl, "assets/nuvemshop-tracker.js.tmpl"}, {&h.shopifyPixelTpl, "assets/shopify-pixel.js.tmpl"},
 	}
 	for _, s := range specs {
 		tpl, err := template.ParseFS(assetsFS, s.path)
@@ -64,8 +61,9 @@ func NewTracker(p *repo.PixelRepo, fallbackAPIURL string) (*TrackerHandler, erro
 	return h, nil
 }
 
-func (h *TrackerHandler) SetBranding(b *repo.BrandingRepo)   { h.branding = b }
-func (h *TrackerHandler) SetPixelCache(pc *cache.PixelCache) { h.pixelCache = pc }
+func (h *TrackerHandler) SetBranding(b *repo.BrandingRepo)       { h.branding = b }
+func (h *TrackerHandler) SetPixelCache(pc *cache.PixelCache)     { h.pixelCache = pc }
+func (h *TrackerHandler) SetAccessGuard(g *cache.AccessGuard)    { h.accessGuard = g }
 
 // Loader serve /api/v1/loader.js. Cache: 1h (estático).
 func (h *TrackerHandler) Loader(w http.ResponseWriter, r *http.Request) {
@@ -118,6 +116,10 @@ func (h *TrackerHandler) Tracker(w http.ResponseWriter, r *http.Request) {
 	}
 	if !pixel.Enabled {
 		http.Error(w, "pixel disabled", http.StatusForbidden)
+		return
+	}
+	if h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(r.Context(), pixel.AccountID) {
+		http.Error(w, "account paused", http.StatusForbidden)
 		return
 	}
 

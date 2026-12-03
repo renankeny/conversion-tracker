@@ -34,7 +34,7 @@ export const useTenantStore = defineStore('tenant', () => {
   const accountOptions = computed(() =>
     accounts.value.map((a) => ({
       value: String(a.id),
-      label: a.name,
+      label: a.enabled ? a.name : `${a.name} (Pausada)`,
     })),
   )
 
@@ -56,13 +56,10 @@ export const useTenantStore = defineStore('tenant', () => {
     if (!list.length) return
 
     const prevId = activeAccountId.value
-    if (!prevId && list[0]) {
-      setActiveAccountId(list[0].id)
-    } else if (prevId) {
-      const exists = list.some((a) => String(a.id) === String(prevId))
-      if (!exists && list[0]) {
-        setActiveAccountId(list[0].id)
-      }
+    const preferred = list.find((a) => a.enabled) || list[0]
+    const prevExists = prevId ? list.some((a) => String(a.id) === String(prevId)) : false
+    if ((!prevId || !prevExists) && preferred) {
+      setActiveAccountId(preferred.id)
     }
 
     if (String(activeAccountId.value) !== String(prevId || '')) {

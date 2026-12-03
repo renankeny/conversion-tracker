@@ -9,6 +9,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/redis/go-redis/v9"
 
+	"github.com/renankeny/conversion-tracker/backend/internal/cache"
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/ga4"
 	"github.com/renankeny/conversion-tracker/backend/internal/googleads"
@@ -46,6 +47,7 @@ type Deps struct {
 	SentEvents         *repo.SentEventRepo
 	Refunds            *repo.RefundRepo
 	Notify             *notify.Service
+	AccessGuard        *cache.AccessGuard
 	Redis              *redis.Client
 	AppURL             string
 	PublicAPIURL       string

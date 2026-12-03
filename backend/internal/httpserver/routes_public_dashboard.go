@@ -12,6 +12,7 @@ func registerPublicDashboardRoutes(r chi.Router, h routeHandlers, rlPublicDash f
 	r.Group(func(r chi.Router) {
 		r.Use(rlPublicDash)
 		r.Route("/public/dashboard/{token}", func(r chi.Router) {
+			r.Use(h.publicDashboard.GuardAccountActive)
 			// Consultas locais rápidas (Postgres + Redis) com timeout de 15s
 			r.Group(func(r chi.Router) {
 				r.Use(middleware.Timeout(15 * time.Second))

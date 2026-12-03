@@ -10,6 +10,7 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/evolution"
 	"github.com/renankeny/conversion-tracker/backend/internal/storage"
 	"github.com/renankeny/conversion-tracker/backend/internal/uazapi"
+	"github.com/renankeny/conversion-tracker/backend/internal/util"
 	"github.com/renankeny/conversion-tracker/backend/internal/wshub"
 )
 
@@ -39,35 +40,30 @@ func handleEvolutionConnected(ctx context.Context, deps Deps, inst *domain.Whats
 				}
 			}
 		}
-		effOwner := ownerBare
-		if effOwner == "" {
-			effOwner = inst.OwnerJID
-		}
+		effOwner := util.FirstNonEmpty(ownerBare, inst.OwnerJID)
 		if needAvatar && effOwner != "" {
 			profPic = cli.GetUserAvatar(ctx, inst.InstanceToken, effOwner)
 		}
 	}
-	if ownerBare == "" {
-		ownerBare = inst.OwnerJID
-	}
-	if profName == "" {
-		profName = inst.ProfileName
-	}
-	if profPic == "" {
-		profPic = inst.ProfilePicURL
-	}
+	ownerBare = util.FirstNonEmpty(ownerBare, inst.OwnerJID)
+	profName = util.FirstNonEmpty(profName, inst.ProfileName)
+	profPic = util.FirstNonEmpty(profPic, inst.ProfilePicURL)
 
 	wasOpen := strings.EqualFold(inst.ConnectionStatus, "OPEN")
+	if !wasOpen && (needStatus || needAvatar) && deps.WhatsApp != nil {
+		if fresh, err := deps.WhatsApp.GetInstanceByIDUnscoped(ctx, inst.ID); err == nil && fresh != nil {
+			wasOpen = strings.EqualFold(fresh.ConnectionStatus, "OPEN")
+			if profPic == "" {
+				profPic = fresh.ProfilePicURL
+			}
+		}
+	}
 	if deps.WhatsApp != nil {
 		_ = deps.WhatsApp.UpdateInstanceOwnerAndProfile(ctx, inst.ID, "OPEN", ownerBare, profName, profPic)
 	}
 	inst.ConnectionStatus = "OPEN"
 	wshub.PublishCustom(ctx, deps.Redis, inst.AccountID, "whatsapp_status", map[string]any{
-		"instance_id":     inst.ID,
-		"status":          "OPEN",
-		"owner_jid":       ownerBare,
-		"profile_name":    profName,
-		"profile_pic_url": profPic,
+		"instance_id": inst.ID, "status": "OPEN", "owner_jid": ownerBare, "profile_name": profName, "profile_pic_url": profPic,
 	})
 	if !wasOpen {
 		notifyWhatsAppStateChange(deps, inst, true)
@@ -83,28 +79,15 @@ func handleEvolutionProfile(ctx context.Context, deps Deps, inst *domain.WhatsAp
 		ProfilePicURL string `json:"profilePicUrl"`
 	}
 	if json.Unmarshal(raw, &d) == nil {
-		ownerBare := NormalizeBareJID(d.JID)
-		if ownerBare == "" {
-			ownerBare = inst.OwnerJID
-		}
-		profName := strings.TrimSpace(d.ProfileName)
-		if profName == "" {
-			profName = inst.ProfileName
-		}
-		profPic := strings.TrimSpace(d.ProfilePicURL)
-		if profPic == "" {
-			profPic = inst.ProfilePicURL
-		}
+		ownerBare := util.FirstNonEmpty(NormalizeBareJID(d.JID), inst.OwnerJID)
+		profName := util.FirstNonEmpty(strings.TrimSpace(d.ProfileName), inst.ProfileName)
+		profPic := util.FirstNonEmpty(strings.TrimSpace(d.ProfilePicURL), inst.ProfilePicURL)
 		if deps.WhatsApp != nil {
 			_ = deps.WhatsApp.UpdateInstanceOwnerAndProfile(ctx, inst.ID, "OPEN", ownerBare, profName, profPic)
 		}
 		inst.ConnectionStatus = "OPEN"
 		wshub.PublishCustom(ctx, deps.Redis, inst.AccountID, "whatsapp_status", map[string]any{
-			"instance_id":     inst.ID,
-			"status":          "OPEN",
-			"owner_jid":       ownerBare,
-			"profile_name":    profName,
-			"profile_pic_url": profPic,
+			"instance_id": inst.ID, "status": "OPEN", "owner_jid": ownerBare, "profile_name": profName, "profile_pic_url": profPic,
 		})
 	}
 }

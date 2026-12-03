@@ -85,6 +85,10 @@ func (h *TrackerHandler) NuvemshopTracker(w http.ResponseWriter, r *http.Request
 		http.Error(w, "pixel disabled", http.StatusForbidden)
 		return
 	}
+	if h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(r.Context(), pixel.AccountID) {
+		http.Error(w, "account paused", http.StatusForbidden)
+		return
+	}
 
 	rendered, err := h.renderNuvemshopTemplate(h.nuvemTrackerTpl, pixel, apiURL, pixOverride)
 	if err != nil {

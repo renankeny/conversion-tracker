@@ -84,12 +84,17 @@ func main() {
 
 	pixelRepo := repo.NewPixelRepo(pool)
 	pixelRepo.SetRedis(rdb)
+	accessGuard := cache.NewAccessGuard(pool, rdb)
 	go cache.RunInvalidationSubscriber(ctx, rdb, func(evCtx context.Context, ev cache.InvalidateEvent) {
 		switch ev.Kind {
 		case "pixel":
 			if pixelRepo.PixelCache() != nil {
 				pixelRepo.PixelCache().InvalidateKeys(evCtx, ev.Keys...)
 			}
+		case "account_access":
+			accessGuard.InvalidateAccount(ev.AccountID)
+		case "user_access":
+			accessGuard.InvalidateUser(ev.UserID)
 		case "shard_state":
 			if len(ev.Keys) >= 2 {
 				maskInt, _ := strconv.Atoi(ev.Keys[1])
@@ -134,6 +139,7 @@ func main() {
 		SentEvents:         repo.NewSentEventRepo(pool),
 		Refunds:            repo.NewRefundRepo(pool),
 		Notify:             notifySvc,
+		AccessGuard:        accessGuard,
 		Redis:              rdb,
 		AppURL:             cfg.AppURL,
 		PublicAPIURL:       cfg.PublicAPIURL,

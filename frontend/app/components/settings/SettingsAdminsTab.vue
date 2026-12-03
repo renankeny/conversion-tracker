@@ -7,29 +7,20 @@
       </div>
 
       <div v-if="loadingAdmins" class="muted">Carregando...</div>
-      <div v-else-if="!admins.length" class="muted">Nenhum usuário cadastrado.</div>
+      <div v-if="!loadingAdmins && !admins.length" class="muted">Nenhum usuário cadastrado.</div>
 
-      <div v-else class="user-list">
-        <div v-for="a in admins" :key="a.id" class="user-row">
-          <div class="user-info">
-            <div class="user-title-row">
-              <span class="user-email">{{ a.name || a.email }}</span>
-              <BaseBadge variant="info">{{ a.role }}</BaseBadge>
-            </div>
-            <span class="user-meta">ID #{{ a.id }} · {{ a.email }} · criado {{ formatDate(a.created_at || '') }}</span>
-            <span class="user-companies">{{ formatUserAccounts(a) }}</span>
-            <span v-if="a.role === 'employee' && a.permissions?.edit_pixels" class="user-meta text-success">
-              ↳ Pode editar pixels
-            </span>
-          </div>
-          <div v-if="a.id !== user?.id" class="row-actions">
-            <BaseButton variant="outline" size="sm" @click="openEditAdmin(a)">Editar</BaseButton>
-            <BaseButton variant="ghost" size="sm" @click="askDelete(a)">
-              <span class="text-danger">Remover</span>
-            </BaseButton>
-          </div>
-          <BaseBadge v-else variant="info">Você</BaseBadge>
-        </div>
+      <div v-if="!loadingAdmins && admins.length" class="user-list">
+        <AdminUserRow
+          v-for="a in admins"
+          :key="a.id"
+          :admin="a"
+          :is-self="a.id === user?.id"
+          :created-label="formatDate(a.created_at || '')"
+          :accounts-summary="formatUserAccounts(a)"
+          @edit="openEditAdmin"
+          @toggle-status="askToggleStatus"
+          @delete="askDelete"
+        />
       </div>
     </div>
 
@@ -41,6 +32,15 @@
       :role-options="roleOptions"
       :account-options="accountOptionsSettings"
       @submit="onSaveAdmin"
+    />
+
+    <AccessPauseModal
+      v-model="pauseOpen"
+      target-type="user"
+      :target-name="pausingAdmin?.name || pausingAdmin?.email || ''"
+      :currently-enabled="pausingAdmin?.enabled !== false"
+      :loading="pausingNow"
+      @confirm="onConfirmToggleStatus"
     />
 
     <ConfirmModal
@@ -58,6 +58,7 @@
 <script setup lang="ts">
 import type { Account, AdminUser, CreateAdminInput, UpdateAdminInput } from '#shared/types'
 import AdminUserFormModal, { type AdminUserFormSubmitPayload } from '~/components/settings/AdminUserFormModal.vue'
+import AdminUserRow from '~/components/settings/AdminUserRow.vue'
 import { formatDateTimeSP } from '~/utils/formatDate'
 import { errorMessage } from '~/utils/errorMessage'
 
@@ -79,6 +80,9 @@ const savingAdmin = ref(false)
 const deleteAdminOpen = ref(false)
 const deletingAdmin = ref<AdminUser | null>(null)
 const deletingNow = ref(false)
+const pauseOpen = ref(false)
+const pausingAdmin = ref<AdminUser | null>(null)
+const pausingNow = ref(false)
 
 const roleOptions = computed(() => {
   const opts = []
@@ -166,11 +170,12 @@ const onSaveAdmin = async (form: AdminUserFormSubmitPayload) => {
       const updated = await settings.updateAdmin(editingAdmin.value.id, basePayload)
       admins.value = admins.value.map((a) => (a.id === updated.id ? updated : a))
       toast.success('Sucesso', 'Usuário atualizado com sucesso')
-    } else {
-      const created = await settings.createAdmin({ ...basePayload, password: form.password } as CreateAdminInput)
-      admins.value = [...admins.value, created]
-      toast.success('Usuário criado', `${created.email} já pode acessar as empresas selecionadas`)
+      modalOpen.value = false
+      return
     }
+    const created = await settings.createAdmin({ ...basePayload, password: form.password } as CreateAdminInput)
+    admins.value = [...admins.value, created]
+    toast.success('Usuário criado', `${created.email} já pode acessar as empresas selecionadas`)
     modalOpen.value = false
   } catch (error: unknown) {
     toast.error('Erro', errorMessage(error, 'Falha ao salvar usuário'))
@@ -179,7 +184,27 @@ const onSaveAdmin = async (form: AdminUserFormSubmitPayload) => {
   }
 }
 
+const askToggleStatus = (admin: AdminUser) => { pausingAdmin.value = admin; pauseOpen.value = true }
 const askDelete = (admin: AdminUser) => { deletingAdmin.value = admin; deleteAdminOpen.value = true }
+
+const onConfirmToggleStatus = async (reason: string) => {
+  const target = pausingAdmin.value
+  if (!target) return
+  pausingNow.value = true
+  try {
+    const nextEnabled = target.enabled === false
+    const updated = await settings.setAdminStatus(target.id, nextEnabled, reason)
+    admins.value = admins.value.map((a) => (a.id === updated.id ? updated : a))
+    const label = updated.enabled === false ? 'pausado' : 'reativado'
+    toast.success(`Usuário ${label}`, `${updated.name || updated.email} foi ${label} com sucesso`)
+    pauseOpen.value = false
+    pausingAdmin.value = null
+  } catch (error: unknown) {
+    toast.error('Erro', errorMessage(error, 'Falha ao alterar o status do usuário'))
+  } finally {
+    pausingNow.value = false
+  }
+}
 
 const onConfirmDeleteAdmin = async () => {
   if (!deletingAdmin.value) return
@@ -206,14 +231,5 @@ onMounted(loadAdmins)
 .card-header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem; margin-bottom: 1rem; }
 .card-title { font-family: var(--font-sans); font-size: var(--fs-xl); font-weight: var(--fw-semibold); color: var(--text-strong); margin: 0; }
 .muted { color: var(--text-3); font-size: var(--fs-md); font-style: italic; }
-.text-danger { color: var(--danger); }
-.text-success { color: var(--success); font-size: var(--fs-sm); display: block; }
 .user-list { display: flex; flex-direction: column; gap: 0.5rem; }
-.user-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 0.75rem; padding: 0.75rem 1rem; border: 1px solid var(--border-soft); border-radius: 10px; background: var(--surface-soft-2); }
-.user-info { display: flex; flex-direction: column; gap: 0.15rem; }
-.user-title-row { display: flex; align-items: center; gap: 0.5rem; flex-wrap: wrap; }
-.user-email { font-weight: var(--fw-semibold); color: var(--text-1); font-size: var(--fs-md); }
-.user-meta { font-size: var(--fs-sm); color: var(--text-3); }
-.user-companies { font-size: var(--fs-xs); color: var(--text-2); font-weight: var(--fw-medium); }
-.row-actions { display: flex; gap: 0.5rem; }
 </style>

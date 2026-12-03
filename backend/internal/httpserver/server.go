@@ -220,10 +220,12 @@ func New(deps Deps) (*Server, error) {
 	notifySvc := attachNotificationHandlers(&rh, deps, rdb)
 	attachWhatsAppHandlers(&rh, deps, rdb, queryCache, whatsappRepo, pixels, users, crmRepo, metaAccountRepo, notifySvc)
 	attachCampaignsHandlers(&rh, deps, rdb, pixels, metaAccountRepo, googleAdsAccountRepo, metaOAuthClient, googleAdsClient, notifySvc, whatsappRepo)
+	accessGuard := cache.NewAccessGuard(deps.Pool, rdb)
+	attachAccessGuard(&rh, accessGuard, rdb, pixels)
 	registerRoutes(r, deps, rh)
 	return &Server{
 		cfg: deps.Cfg, router: r, hub: hub, calibrator: cal,
-		syncDeps: cacheSyncDeps{rdb: rdb, pixels: pixels, branding: brandingRepo, urlMaps: urlMaps, urls: deps.URLs, domains: deps.AllowedDomains},
+		syncDeps: cacheSyncDeps{rdb: rdb, pixels: pixels, branding: brandingRepo, urlMaps: urlMaps, urls: deps.URLs, domains: deps.AllowedDomains, accessGuard: accessGuard},
 	}, nil
 }
 

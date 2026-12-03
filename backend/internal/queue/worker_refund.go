@@ -29,6 +29,9 @@ func makeProcessRefundHandler(deps Deps) func(context.Context, *asynq.Task) erro
 		if err != nil || ref == nil {
 			return nil
 		}
+		if deps.AccessGuard != nil && !deps.AccessGuard.IsAccountEnabled(ctx, ref.AccountID) {
+			return nil
+		}
 
 		var pixel *domain.Pixel
 		if deps.Pixels != nil && ref.PixelName != "" {

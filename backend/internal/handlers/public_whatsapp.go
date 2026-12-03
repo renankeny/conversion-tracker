@@ -7,6 +7,8 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/renankeny/conversion-tracker/backend/internal/cache"
+	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/evolution"
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 	"github.com/renankeny/conversion-tracker/backend/internal/uazapi"
@@ -14,6 +16,7 @@ import (
 
 type PublicWhatsApp struct {
 	repo         *repo.WhatsAppRepo
+	accessGuard  *cache.AccessGuard
 	publicAPIURL string
 }
 
@@ -22,6 +25,19 @@ func NewPublicWhatsApp(repo *repo.WhatsAppRepo, publicAPIURL string) *PublicWhat
 		repo:         repo,
 		publicAPIURL: strings.TrimRight(strings.TrimSpace(publicAPIURL), "/"),
 	}
+}
+
+func (h *PublicWhatsApp) SetAccessGuard(g *cache.AccessGuard) { h.accessGuard = g }
+
+func (h *PublicWhatsApp) blockIfAccountPaused(w http.ResponseWriter, r *http.Request, accountID int64) bool {
+	if h.accessGuard == nil || accountID <= 0 {
+		return false
+	}
+	if st := h.accessGuard.GetAccountState(r.Context(), accountID); !st.Enabled {
+		writeAccessSuspended(w, domain.NewAccountSuspendedInfo(accountID, st.Name, st.Reason))
+		return true
+	}
+	return false
 }
 
 func (h *PublicWhatsApp) ConnectStatus(w http.ResponseWriter, r *http.Request) {
@@ -34,6 +50,9 @@ func (h *PublicWhatsApp) ConnectStatus(w http.ResponseWriter, r *http.Request) {
 	inst, err := h.repo.GetInstanceByShareToken(ctx, token)
 	if err != nil || inst == nil {
 		writeError(w, http.StatusNotFound, "instância não encontrada")
+		return
+	}
+	if h.blockIfAccountPaused(w, r, inst.AccountID) {
 		return
 	}
 
@@ -91,6 +110,9 @@ func (h *PublicWhatsApp) InitConnect(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "instância não encontrada")
 		return
 	}
+	if h.blockIfAccountPaused(w, r, inst.AccountID) {
+		return
+	}
 
 	if inst.IsWAHA() {
 		whURL := buildProviderWebhookURL(h.publicAPIURL, inst.Provider, inst.WebhookSecret)
@@ -135,6 +157,9 @@ func (h *PublicWhatsApp) PairPhone(w http.ResponseWriter, r *http.Request) {
 	inst, err := h.repo.GetInstanceByShareToken(ctx, token)
 	if err != nil || inst == nil {
 		writeError(w, http.StatusNotFound, "instância não encontrada")
+		return
+	}
+	if h.blockIfAccountPaused(w, r, inst.AccountID) {
 		return
 	}
 

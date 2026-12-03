@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 type QrData struct {
@@ -120,13 +121,57 @@ func (c *Client) GetStatus(ctx context.Context, instanceToken string) (*StatusDa
 }
 
 type InstanceInfo struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	JID           string `json:"jid"`
-	Qrcode        string `json:"qrcode"`
-	Connected     bool   `json:"connected"`
-	ProfileName   string `json:"profileName"`
-	ProfilePicURL string `json:"profilePicUrl"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	JID              string `json:"jid"`
+	Qrcode           string `json:"qrcode"`
+	Connected        bool   `json:"connected"`
+	DisconnectReason string `json:"disconnect_reason"`
+	ProfileName      string `json:"profileName"`
+	ProfilePicURL    string `json:"profilePicUrl"`
+}
+
+// IsReconnecting indica que a Evolution Go marcou a instância em reconexão automática ativa.
+func (i *InstanceInfo) IsReconnecting() bool {
+	if i == nil {
+		return false
+	}
+	return strings.EqualFold(strings.TrimSpace(i.DisconnectReason), "reconnecting")
+}
+
+// IsPermanentLogoutReason identifica desvinculação/logout real do WhatsApp (exclui "Logged out" sintético do killChan).
+func IsPermanentLogoutReason(reason string) bool {
+	r := strings.ToLower(strings.TrimSpace(reason))
+	if r == "" || r == "reconnecting" || r == "logged out" {
+		return false
+	}
+	return strings.HasPrefix(r, "401") ||
+		r == "user_logout" ||
+		strings.Contains(r, "logged out from") ||
+		strings.Contains(r, "primary device was logged out") ||
+		strings.Contains(r, "logged out for") ||
+		strings.Contains(r, "loggedout") ||
+		strings.Contains(r, "logged_out") ||
+		strings.Contains(r, "maindevicegone")
+}
+
+// IsPermanentDisconnectReason distingue logout/banimento definitivo de quedas transitórias de socket.
+func IsPermanentDisconnectReason(reason string) bool {
+	if IsPermanentLogoutReason(reason) {
+		return true
+	}
+	r := strings.ToLower(strings.TrimSpace(reason))
+	if r == "" || r == "reconnecting" || r == "logged out" {
+		return false
+	}
+	return strings.HasPrefix(r, "402") ||
+		strings.HasPrefix(r, "403") ||
+		strings.HasPrefix(r, "405") ||
+		strings.HasPrefix(r, "406") ||
+		strings.Contains(r, "banned") ||
+		strings.Contains(r, "forbidden") ||
+		strings.Contains(r, "out of date") ||
+		strings.Contains(r, "outdated")
 }
 
 func (c *Client) GetInfo(ctx context.Context, idOrName string) (*InstanceInfo, error) {
@@ -140,13 +185,15 @@ func (c *Client) GetInfo(ctx context.Context, idOrName string) (*InstanceInfo, e
 	return &resp.Data, nil
 }
 
-// GetUserAvatar busca a URL da foto de perfil via POST /user/avatar na Evolution Go.
+// GetUserAvatar busca a URL da foto de perfil via POST /user/avatar na Evolution Go com timeout curto.
 func (c *Client) GetUserAvatar(ctx context.Context, instanceToken, phoneOrJID string) string {
 	num := strings.TrimSpace(strings.Split(phoneOrJID, "@")[0])
 	num = strings.Split(num, ":")[0]
 	if num == "" {
 		return ""
 	}
+	avatarCtx, cancel := context.WithTimeout(ctx, 4*time.Second)
+	defer cancel()
 	var resp struct {
 		Data struct {
 			URLUpper string `json:"URL"`
@@ -154,7 +201,7 @@ func (c *Client) GetUserAvatar(ctx context.Context, instanceToken, phoneOrJID st
 		} `json:"data"`
 	}
 	body := map[string]any{"number": num, "preview": true}
-	if err := c.doWithKey(ctx, c.httpClient, instanceToken, http.MethodPost, "/user/avatar", body, &resp); err != nil {
+	if err := c.doWithKey(avatarCtx, c.httpClient, instanceToken, http.MethodPost, "/user/avatar", body, &resp); err != nil {
 		return ""
 	}
 	if resp.Data.URLUpper != "" {

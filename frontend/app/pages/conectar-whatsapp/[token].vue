@@ -1,6 +1,8 @@
 <template>
-  <div class="pub-wa-page">
-    <div class="pub-wa-card">
+  <div>
+    <AccessSuspendedView v-if="suspended?.active" :info="suspended" public-mode />
+    <div v-if="!suspended?.active" class="pub-wa-page">
+      <div class="pub-wa-card">
       <div class="brand-header">
         <BrandLogo size="md" />
       </div>
@@ -95,12 +97,15 @@
           </BaseButton>
         </div>
       </template>
+      </div>
     </div>
   </div>
 </template>
 
 <script setup lang="ts">
 import { CheckCircle2, AlertCircle, RefreshCw, QrCode, Smartphone } from 'lucide-vue-next'
+import type { AccessSuspendedState } from '#shared/types'
+import { extractAccessSuspended } from '~/composables/useAccessSuspension'
 import { errorStatusCode } from '~/utils/errorMessage'
 
 definePageMeta({ layout: 'default' })
@@ -119,6 +124,7 @@ const status = ref('CONNECTING')
 const qrDataUrl = ref('')
 const loading = ref(true)
 const notFound = ref(false)
+const suspended = ref<AccessSuspendedState | null>(null)
 
 useHead({ title: computed(() => formatTitle(instanceName.value ? `Conectar ${instanceName.value}` : 'Conectar WhatsApp')) })
 
@@ -169,6 +175,11 @@ const fetchStatus = async (silent = false) => {
     status.value = res.status || 'CONNECTING'
     if (res.qrcode) qrDataUrl.value = normalizeQrSrc(res.qrcode)
   } catch (e: unknown) {
+    const susp = extractAccessSuspended(e)
+    if (susp) {
+      suspended.value = susp
+      return
+    }
     const code = errorStatusCode(e)
     if (code === 404 || code === 400) notFound.value = true
   } finally {
@@ -191,7 +202,7 @@ let unmounted = false
 onMounted(async () => {
   unmounted = false
   pollTimer = setInterval(() => {
-    if (!unmounted && !notFound.value && !isConnected.value) void fetchStatus(true)
+    if (!unmounted && !notFound.value && !suspended.value && !isConnected.value) void fetchStatus(true)
   }, 4500)
   void fetchBranding()
   await fetchStatus(false)

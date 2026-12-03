@@ -11,18 +11,24 @@ import (
 
 	"github.com/renankeny/conversion-tracker/backend/internal/auth"
 	"github.com/renankeny/conversion-tracker/backend/internal/cache"
+	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 )
 
 type AdminAuth struct {
 	users     *repo.AdminUserRepo
+	accounts  *repo.AccountRepo
 	jwt       *auth.JWT
 	sessions  *cache.SessionStore
 	wsTickets *cache.WSTicketStore
 }
 
 func NewAdminAuth(p *pgxpool.Pool, j *auth.JWT) *AdminAuth {
-	return &AdminAuth{users: repo.NewAdminUserRepo(p), jwt: j}
+	return &AdminAuth{
+		users:    repo.NewAdminUserRepo(p),
+		accounts: repo.NewAccountRepo(p),
+		jwt:      j,
+	}
 }
 
 func (h *AdminAuth) SetSessionDeps(s *cache.SessionStore, wst *cache.WSTicketStore) {
@@ -60,11 +66,25 @@ func (h *AdminAuth) Login(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusUnauthorized, "invalid credentials")
 		return
 	}
+	if !u.Enabled {
+		writeAccessSuspended(w, domain.NewUserSuspendedInfo(u.PauseReason))
+		return
+	}
 	var accID int64
 	if u.AccountID != nil && *u.AccountID > 0 {
 		accID = *u.AccountID
 	} else if len(u.AccountIDs) > 0 {
 		accID = u.AccountIDs[0]
+	}
+	if u.Role != "superadmin" && u.Role != "owner" && h.accounts != nil {
+		sum := h.accounts.SummarizeUserAccounts(r.Context(), u.ID, u.Role)
+		if sum.ActiveCount == 0 && sum.PausedCount > 0 {
+			writeAccessSuspended(w, domain.NewAccountSuspendedInfo(sum.FirstPausedID, sum.FirstPausedName, sum.FirstPausedWhy))
+			return
+		}
+		if sum.FirstActiveID > 0 {
+			accID = sum.FirstActiveID
+		}
 	}
 	accIDs := u.AccountIDs
 	if len(accIDs) == 0 && accID > 0 {
@@ -100,6 +120,7 @@ func (h *AdminAuth) Login(w http.ResponseWriter, r *http.Request) {
 			"name":        u.Name,
 			"phone":       u.Phone,
 			"role":        u.Role,
+			"enabled":     u.Enabled,
 			"account_id":  accID,
 			"account_ids": accIDs,
 			"preferences": prefs,
@@ -136,6 +157,7 @@ func (h *AdminAuth) Me(w http.ResponseWriter, r *http.Request) {
 		"name":        name,
 		"phone":       phone,
 		"role":        c.Role,
+		"enabled":     true,
 		"account_id":  c.AccountID,
 		"account_ids": accountIDs,
 		"parent_id":   c.ParentID,

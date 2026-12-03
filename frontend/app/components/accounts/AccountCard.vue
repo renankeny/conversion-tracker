@@ -11,7 +11,7 @@
           <div class="account-badges">
             <BaseBadge v-if="isActiveInPanel" variant="info">Selecionada no painel</BaseBadge>
             <BaseBadge :variant="account.enabled ? 'success' : 'danger'">
-              {{ account.enabled ? 'Ativa' : 'Desativada' }}
+              {{ account.enabled ? 'Ativa' : 'Pausada' }}
             </BaseBadge>
             <BaseBadge v-if="account.id === 1" variant="default">Principal</BaseBadge>
           </div>
@@ -34,17 +34,31 @@
           <span class="meta-sep">·</span>
           <span class="meta-item">Criada em {{ formatDate(account.created_at) }}</span>
         </div>
+
+        <span v-if="!account.enabled && account.pause_reason" class="pause-reason-line">
+          Motivo da pausa: {{ account.pause_reason }}
+        </span>
       </div>
     </div>
 
     <div class="account-actions">
       <BaseButton
-        v-if="!isActiveInPanel"
+        v-if="!isActiveInPanel && account.enabled"
         variant="outline"
         size="sm"
         @click="$emit('select', account)"
       >
         Selecionar no painel
+      </BaseButton>
+      <BaseButton
+        v-if="account.id !== 1"
+        :variant="account.enabled ? 'outline' : 'primary'"
+        size="sm"
+        @click="$emit('toggle-status', account)"
+      >
+        <PauseCircle v-if="account.enabled" :size="14" class="text-warning" />
+        <PlayCircle v-if="!account.enabled" :size="14" />
+        <span>{{ account.enabled ? 'Pausar' : 'Reativar' }}</span>
       </BaseButton>
       <BaseButton variant="outline" size="sm" @click="$emit('edit', account)">
         Editar
@@ -62,7 +76,7 @@
 </template>
 
 <script setup lang="ts">
-import { Building2 } from 'lucide-vue-next'
+import { Building2, PauseCircle, PlayCircle } from 'lucide-vue-next'
 import type { Account } from '#shared/types'
 import { formatDateSP } from '~/utils/formatDate'
 
@@ -74,6 +88,7 @@ const props = defineProps<{
 defineEmits<{
   select: [account: Account]
   edit: [account: Account]
+  'toggle-status': [account: Account]
   delete: [account: Account]
 }>()
 
@@ -87,7 +102,7 @@ const retentionLabel = computed(() => {
   return parts.join(' / ')
 })
 
-const formatDate = (iso: string): string => formatDateSP(iso) || '—'
+const formatDate = (iso: string): string => formatDateSP(iso) || '-'
 </script>
 
 <style scoped>
@@ -191,8 +206,8 @@ const formatDate = (iso: string): string => formatDateSP(iso) || '—'
   gap: 0.5rem;
   flex-wrap: wrap;
 }
-.text-danger {
-  color: var(--danger);
-}
+.text-danger { color: var(--danger); }
+.text-warning { color: var(--warning); }
+.pause-reason-line { font-size: var(--fs-xs); color: var(--danger); font-weight: var(--fw-medium); }
 </style>
 

@@ -21,7 +21,7 @@ func NewAccountRepo(pool *pgxpool.Pool) *AccountRepo {
 	return &AccountRepo{pool: pool}
 }
 
-const accountColumns = `id, name, slug, enabled, owner_id,
+const accountColumns = `id, name, slug, enabled, paused_at, COALESCE(pause_reason, ''), owner_id,
 	(SELECT COUNT(*) FROM pixels p WHERE p.account_id = accounts.id) AS pixels_count,
 	(SELECT COUNT(DISTINCT u_cnt.uid) FROM (
 		SELECT u.id AS uid FROM admin_users u WHERE u.account_id = accounts.id
@@ -84,13 +84,15 @@ func (r *AccountRepo) ListByHierarchy(ctx context.Context, c *auth.Claims) ([]do
 		      ORDER BY id ASC`
 		rows, err = r.pool.Query(ctx, q, c.UserID)
 	} else {
+		// Admin/manager continua enxergando empresas criadas por ele (ou subordinados) mesmo quando pausadas,
+		// para conseguir reativá-las; empresas apenas atribuídas a ele exigem enabled = TRUE.
 		q := `SELECT ` + accountColumns + ` FROM accounts
-		      WHERE enabled = TRUE AND (
-		            owner_id = $1
-		            OR owner_id IN (SELECT id FROM admin_users WHERE parent_id = $1)
-		            OR id = (SELECT COALESCE(account_id, 0) FROM admin_users WHERE id = $1)
-		            OR EXISTS (SELECT 1 FROM admin_user_accounts ua WHERE ua.user_id = $1 AND ua.account_id = accounts.id)
-		      )
+		      WHERE owner_id = $1
+		         OR owner_id IN (SELECT id FROM admin_users WHERE parent_id = $1)
+		         OR (enabled = TRUE AND (
+		               id = (SELECT COALESCE(account_id, 0) FROM admin_users WHERE id = $1)
+		               OR EXISTS (SELECT 1 FROM admin_user_accounts ua WHERE ua.user_id = $1 AND ua.account_id = accounts.id)
+		         ))
 		      ORDER BY id ASC`
 		rows, err = r.pool.Query(ctx, q, c.UserID)
 	}
@@ -163,13 +165,15 @@ func (r *AccountRepo) Create(ctx context.Context, a *domain.Account) error {
 func (r *AccountRepo) Update(ctx context.Context, a *domain.Account) error {
 	const q = `UPDATE accounts
 	           SET name = $1, slug = $2, enabled = $3,
-	               sent_events_retention_days = $4, event_counters_retention_days = $5,
+	               paused_at = CASE WHEN $3 THEN NULL ELSE COALESCE(paused_at, NOW()) END,
+	               pause_reason = CASE WHEN $3 THEN '' ELSE COALESCE($4, pause_reason) END,
+	               sent_events_retention_days = $5, event_counters_retention_days = $6,
 	               updated_at = NOW()
-	           WHERE id = $6 RETURNING updated_at`
+	           WHERE id = $7 RETURNING paused_at, pause_reason, updated_at`
 	return r.pool.QueryRow(ctx, q,
 		strings.TrimSpace(a.Name), strings.ToLower(strings.TrimSpace(a.Slug)), a.Enabled,
-		a.SentEventsRetentionDays, a.EventCountersRetentionDays, a.ID,
-	).Scan(&a.UpdatedAt)
+		strings.TrimSpace(a.PauseReason), a.SentEventsRetentionDays, a.EventCountersRetentionDays, a.ID,
+	).Scan(&a.PausedAt, &a.PauseReason, &a.UpdatedAt)
 }
 
 func (r *AccountRepo) Delete(ctx context.Context, id int64) error {
@@ -214,7 +218,7 @@ func scanAccount(row rowScanner) (*domain.Account, error) {
 	var a domain.Account
 	var labelOverrides, eventsFilter []byte
 	err := row.Scan(
-		&a.ID, &a.Name, &a.Slug, &a.Enabled, &a.OwnerID,
+		&a.ID, &a.Name, &a.Slug, &a.Enabled, &a.PausedAt, &a.PauseReason, &a.OwnerID,
 		&a.PixelsCount, &a.UsersCount,
 		&a.SentEventsRetentionDays, &a.EventCountersRetentionDays,
 		&labelOverrides, &eventsFilter, &a.CreatedAt, &a.UpdatedAt,

@@ -50,6 +50,10 @@ func (h *CustomWebhookHandler) Handle(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "integração não encontrada")
 		return
 	}
+	if template.AccountID != nil && h.base != nil && h.base.isAccountPaused(r.Context(), *template.AccountID) {
+		writeJSON(w, http.StatusOK, map[string]any{"received": true, "paused": true})
+		return
+	}
 
 	bodyBytes, err := io.ReadAll(r.Body)
 	if err != nil {

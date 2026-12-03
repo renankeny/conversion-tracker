@@ -22,11 +22,11 @@
         hint="Usado internamente para identificação única (apenas letras minúsculas, números e hífen)."
       />
 
-      <div class="form-section">
+      <div v-if="editing?.id !== 1" class="form-section">
         <BaseCheckbox
           v-model="form.enabled"
           label="Empresa ativa"
-          hint="Quando desativada, os pixels vinculados a esta empresa pausam o recebimento de novos eventos."
+          hint="Quando pausada, o acesso ao painel, rastreamento, webhooks, WhatsApp e portal desta empresa ficam suspensos."
         />
       </div>
 
@@ -114,14 +114,14 @@ watch(
       form.sentEventsDays = acc.sent_events_retention_days != null ? String(acc.sent_events_retention_days) : ''
       form.countersDays = acc.event_counters_retention_days != null ? String(acc.event_counters_retention_days) : ''
       slugTouched.value = true
-    } else {
-      form.name = ''
-      form.slug = ''
-      form.enabled = true
-      form.sentEventsDays = ''
-      form.countersDays = ''
-      slugTouched.value = false
+      return
     }
+    form.name = ''
+    form.slug = ''
+    form.enabled = true
+    form.sentEventsDays = ''
+    form.countersDays = ''
+    slugTouched.value = false
   },
   { immediate: true },
 )

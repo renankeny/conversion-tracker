@@ -30,6 +30,12 @@ export const useAccounts = () => {
     return updated
   }
 
+  const setStatus = async (id: number, enabled: boolean, reason = ''): Promise<Account> => {
+    const updated = await api.post<Account>(`/admin/accounts/${id}/status`, { enabled, reason })
+    tenantStore.upsertAccount(updated)
+    return updated
+  }
+
   const updateEventLabels = (id: number, overrides: Record<string, string>) =>
     api.put<{ ok: boolean; event_label_overrides: Record<string, string> }>(
       `/admin/accounts/${id}/event-labels`,
@@ -50,5 +56,5 @@ export const useAccounts = () => {
     tenantStore.removeAccount(id)
   }
 
-  return { list, get, create, update, updateEventLabels, getEventsFilter, updateEventsFilter, remove }
+  return { list, get, create, update, setStatus, updateEventLabels, getEventsFilter, updateEventsFilter, remove }
 }

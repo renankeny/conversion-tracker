@@ -89,6 +89,7 @@ func (r *CampaignRulesRepo) ListAllEnabled(ctx context.Context) ([]domain.Campai
 		SELECT `+selectCampaignRuleCols+`
 		FROM campaign_rules
 		WHERE enabled = TRUE
+		  AND EXISTS (SELECT 1 FROM accounts a WHERE a.id = campaign_rules.account_id AND a.enabled = TRUE)
 		ORDER BY account_id ASC, id ASC
 	`)
 	if err != nil {

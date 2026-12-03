@@ -14,7 +14,10 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/waha"
 )
 
-var wahaStartingRetryWait = 900 * time.Millisecond
+var (
+	wahaStartingRetryWait  = 1 * time.Second
+	wahaStartingMaxRetries = 9
+)
 
 func wahaClientForInstance(inst *domain.WhatsAppInstance) *waha.Client {
 	return waha.NewClient(inst.ServerURL, inst.ServerAPIKey)
@@ -39,7 +42,7 @@ func rollbackWAHAInstance(ctx context.Context, r *repo.WhatsAppRepo, sessionName
 
 func waitWAHASessionReadyForAuth(ctx context.Context, cli *waha.Client, sessionName string, cur *waha.SessionInfo) (*waha.SessionInfo, error) {
 	info := cur
-	for attempt := 0; attempt < 4; attempt++ {
+	for attempt := 0; attempt < wahaStartingMaxRetries; attempt++ {
 		if info != nil {
 			st := strings.ToUpper(strings.TrimSpace(info.Status))
 			if st == "WORKING" || st == "SCAN_QR_CODE" || st == "FAILED" {
@@ -80,6 +83,17 @@ func fetchWAHAQRCode(ctx context.Context, r *repo.WhatsAppRepo, inst *domain.Wha
 
 	qr, qerr := cli.GetQRCode(ctx, inst.InstanceName)
 	if qerr != nil {
+		var apiErr *waha.APIError
+		if errors.As(qerr, &apiErr) && apiErr.StatusCode == 422 {
+			select {
+			case <-ctx.Done():
+				return "", false, ctx.Err()
+			case <-time.After(wahaStartingRetryWait):
+			}
+			if qr2, qerr2 := cli.GetQRCode(ctx, inst.InstanceName); qerr2 == nil {
+				return qr2, false, nil
+			}
+		}
 		if syncErr := syncWAHALiveStatus(ctx, r, inst); syncErr == nil && inst.ConnectionStatus == "OPEN" {
 			return "", true, nil
 		}

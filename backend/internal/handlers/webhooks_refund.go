@@ -45,6 +45,9 @@ func (h *Webhooks) processGenericRefund(ctx context.Context, in purchaseInput, r
 		h.logWebhook(ctx, in, rawInput, in.AccountID, "", in.ExternalID, "", "failed", reason)
 		return map[string]any{"received": true, "error": reason}, status
 	}
+	if h.isAccountPaused(ctx, in.AccountID) {
+		return map[string]any{"received": true, "queued": false, "reason": "account paused"}, http.StatusOK
+	}
 	if !h.verifyDeferredWebhookAuth(ctx, in.AccountID) {
 		return map[string]any{"reason": "invalid platform token"}, http.StatusUnauthorized
 	}

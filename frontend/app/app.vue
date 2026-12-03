@@ -24,7 +24,12 @@
       <footer class="notice-footer">{{ footerText }}</footer>
     </div>
 
-    <NuxtLayout v-else>
+    <AccessSuspendedView
+      v-if="!serviceNotice?.active && suspendedState?.active"
+      :info="suspendedState"
+    />
+
+    <NuxtLayout v-if="!serviceNotice?.active && !suspendedState?.active">
       <NuxtPage />
       <SystemEasyPanelGateModal />
     </NuxtLayout>
@@ -57,6 +62,7 @@ import { computePaletteVars } from '~/utils/colorPalette'
 const { theme } = useTheme()
 const { branding, brandName, footerText, applyBrandingVisuals } = useBranding()
 const { serviceNotice } = useSetup()
+const { suspendedState } = useAccessSuspension()
 
 const activePaletteVars = computed(() => {
   const palette = theme.value === 'light'

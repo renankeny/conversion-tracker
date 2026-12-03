@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/auth"
 	"github.com/renankeny/conversion-tracker/backend/internal/cache"
@@ -15,10 +16,12 @@ import (
 
 // AdminUsers gerencia o CRUD de admin_users (a tabela de admins do painel).
 type AdminUsers struct {
-	pool     *pgxpool.Pool
-	users    *repo.AdminUserRepo
-	accounts *repo.AccountRepo
-	sessions *cache.SessionStore
+	pool        *pgxpool.Pool
+	users       *repo.AdminUserRepo
+	accounts    *repo.AccountRepo
+	sessions    *cache.SessionStore
+	accessGuard *cache.AccessGuard
+	rdb         *redis.Client
 }
 
 func NewAdminUsers(pool *pgxpool.Pool) *AdminUsers {
@@ -39,6 +42,9 @@ type adminUserView struct {
 	Name        string         `json:"name"`
 	Phone       string         `json:"phone"`
 	Role        string         `json:"role"`
+	Enabled     bool           `json:"enabled"`
+	PausedAt    *string        `json:"paused_at,omitempty"`
+	PauseReason string         `json:"pause_reason,omitempty"`
 	AccountID   *int64         `json:"account_id"`
 	AccountIDs  []int64        `json:"account_ids"`
 	ParentID    *int64         `json:"parent_id"`
@@ -62,12 +68,20 @@ func recordToAdminUserView(u repo.AdminUserRecord) adminUserView {
 	if accIDs == nil {
 		accIDs = []int64{}
 	}
+	var pausedAt *string
+	if u.PausedAt != nil && !u.PausedAt.IsZero() {
+		s := u.PausedAt.Format(time.RFC3339)
+		pausedAt = &s
+	}
 	return adminUserView{
 		ID:          u.ID,
 		Email:       u.Email,
 		Name:        u.Name,
 		Phone:       u.Phone,
 		Role:        u.Role,
+		Enabled:     u.Enabled,
+		PausedAt:    pausedAt,
+		PauseReason: u.PauseReason,
 		AccountID:   u.AccountID,
 		AccountIDs:  accIDs,
 		ParentID:    u.ParentID,

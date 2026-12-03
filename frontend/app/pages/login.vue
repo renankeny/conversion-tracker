@@ -28,6 +28,7 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
 import { useAuth } from '~/composables/useAuth'
+import { resolveSafeRedirect } from '~/utils/cookies'
 import LoginHero from '~/components/login/LoginHero.vue'
 import LoginHeader from '~/components/login/LoginHeader.vue'
 import LoginForm from '~/components/login/LoginForm.vue'
@@ -42,6 +43,7 @@ useHead({
   title: computed(() => formatTitle('Login')),
 })
 
+const route = useRoute()
 const { token } = useAuth()
 const { checkSetupStatus } = useSetup()
 const isCheckingSession = ref(true)
@@ -54,9 +56,9 @@ onMounted(async () => {
     return
   }
 
-  // Se o usuário já estiver logado, redireciona imediatamente
+  // Se o usuário já estiver logado, retorna para a rota de origem (ou tela inicial)
   if (token.value) {
-    await navigateTo('/')
+    await navigateTo(resolveSafeRedirect(route.query.redirect), { replace: true })
     return
   }
 

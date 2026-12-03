@@ -5,6 +5,8 @@ export interface Account {
   name: string
   slug: string
   enabled: boolean
+  paused_at?: string | null
+  pause_reason?: string
   owner_id?: number | null
   pixels_count?: number
   users_count?: number

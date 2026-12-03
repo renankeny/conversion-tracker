@@ -73,7 +73,7 @@ func syncUazapiLiveStatus(ctx context.Context, r *repo.WhatsAppRepo, inst *domai
 	return nil
 }
 
-// syncEvolutionLiveStatus consulta o status na Evolution Go respeitando a janela de 2s do ReconnectClient.
+// syncEvolutionLiveStatus consulta o status na Evolution Go respeitando a janela de reconexão (4-5s) do ReconnectClient.
 func syncEvolutionLiveStatus(ctx context.Context, r *repo.WhatsAppRepo, inst *domain.WhatsAppInstance) error {
 	cli := evolution.NewClient(inst.ServerURL, inst.ServerAPIKey)
 	st, err := cli.GetStatus(ctx, inst.InstanceToken)
@@ -91,8 +91,11 @@ func syncEvolutionLiveStatus(ctx context.Context, r *repo.WhatsAppRepo, inst *do
 	hasSavedPairing := st.LoggedIn || infoHasJID || strings.TrimSpace(inst.OwnerJID) != ""
 	isConnected := st.Connected && (st.LoggedIn || (info != nil && info.Connected))
 
-	// Durante ReconnectClient, a Evolution Go remove o client em memória por 2s antes de recriar a conexão.
-	if !isConnected && hasSavedPairing {
+	// Durante ReconnectClient, a Evolution Go mata o cliente, aguarda 2s e reautentica (~4-5s no total).
+	for attempt := 0; attempt < 2 && !isConnected && hasSavedPairing; attempt++ {
+		if info != nil && evolution.IsPermanentDisconnectReason(info.DisconnectReason) && !st.LoggedIn {
+			break
+		}
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
@@ -145,6 +148,10 @@ func syncEvolutionLiveStatus(ctx context.Context, r *repo.WhatsAppRepo, inst *do
 		return nil
 	}
 
+	if info != nil && info.IsReconnecting() && strings.EqualFold(inst.ConnectionStatus, "OPEN") {
+		return nil
+	}
+
 	if st.Connected || (info != nil && strings.TrimSpace(info.Qrcode) != "") {
 		if r != nil {
 			_ = r.UpdateInstanceStatus(ctx, inst.ID, "CONNECTING")
@@ -153,8 +160,10 @@ func syncEvolutionLiveStatus(ctx context.Context, r *repo.WhatsAppRepo, inst *do
 		return nil
 	}
 
-	// Se o aparelho continua pareado (JID salvo na Evolution Go), não limpamos a sessão como CLOSED.
-	if st.LoggedIn || infoHasJID || (infoErr != nil && strings.TrimSpace(inst.OwnerJID) != "") {
+	permLogout := info != nil && evolution.IsPermanentDisconnectReason(info.DisconnectReason) && !st.LoggedIn
+
+	// Se o aparelho continua pareado (JID salvo na Evolution Go) e sem logout definitivo, preserva a sessão.
+	if !permLogout && (st.LoggedIn || infoHasJID || (infoErr != nil && strings.TrimSpace(inst.OwnerJID) != "")) {
 		if r != nil {
 			_ = r.UpdateInstanceStatus(ctx, inst.ID, "DISCONNECTED")
 		}

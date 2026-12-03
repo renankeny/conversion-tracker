@@ -61,6 +61,9 @@ func makeWhatsAppMediaHandler(deps Deps) func(context.Context, *asynq.Task) erro
 			_ = deps.WhatsApp.UpdateMessageMediaStatus(ctx, payload.MessageDBID, domain.MediaStatusFailed)
 			return nil
 		}
+		if deps.AccessGuard != nil && !deps.AccessGuard.IsAccountEnabled(ctx, inst.AccountID) {
+			return nil
+		}
 
 		select {
 		case mediaDownloadSem <- struct{}{}:

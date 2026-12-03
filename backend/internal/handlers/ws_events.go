@@ -24,12 +24,13 @@ const (
 
 // WSEvents expõe o endpoint WebSocket de eventos em tempo real.
 type WSEvents struct {
-	hub       *wshub.Hub
-	jwt       *auth.JWT
-	tickets   *cache.WSTicketStore
-	sessions  *cache.SessionStore
-	appOrigin string
-	isProd    bool
+	hub         *wshub.Hub
+	jwt         *auth.JWT
+	tickets     *cache.WSTicketStore
+	sessions    *cache.SessionStore
+	accessGuard *cache.AccessGuard
+	appOrigin   string
+	isProd      bool
 }
 
 func NewWSEvents(hub *wshub.Hub, j *auth.JWT) *WSEvents {
@@ -39,6 +40,10 @@ func NewWSEvents(hub *wshub.Hub, j *auth.JWT) *WSEvents {
 func (h *WSEvents) SetSessionDeps(t *cache.WSTicketStore, s *cache.SessionStore) {
 	h.tickets = t
 	h.sessions = s
+}
+
+func (h *WSEvents) SetAccessGuard(g *cache.AccessGuard) {
+	h.accessGuard = g
 }
 
 func (h *WSEvents) SetOriginPolicy(appURL string, isProd bool) {
@@ -94,6 +99,16 @@ func (h *WSEvents) Handle(w http.ResponseWriter, r *http.Request) {
 		if h.sessions != nil && h.sessions.IsRevoked(r.Context(), t.TokenID, t.UserID, t.IssuedAt) {
 			http.Error(w, "sessão revogada", http.StatusUnauthorized)
 			return
+		}
+		if h.accessGuard != nil {
+			if t.UserID > 0 && !h.accessGuard.IsUserEnabled(r.Context(), t.UserID) {
+				http.Error(w, "usuário sem acesso", http.StatusForbidden)
+				return
+			}
+			if !t.IsOwner && t.AccountID > 0 && !h.accessGuard.IsAccountEnabled(r.Context(), t.AccountID) {
+				http.Error(w, "empresa sem acesso", http.StatusForbidden)
+				return
+			}
 		}
 		userID = t.UserID
 		accountID = t.AccountID

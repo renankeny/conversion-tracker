@@ -8,8 +8,10 @@ import (
 	"strings"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/redis/go-redis/v9"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/auth"
+	"github.com/renankeny/conversion-tracker/backend/internal/cache"
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/notify"
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
@@ -17,8 +19,11 @@ import (
 
 // AdminAccounts gerencia o CRUD de empresas (multi-tenant).
 type AdminAccounts struct {
-	repo   *repo.AccountRepo
-	notify *notify.Service
+	repo        *repo.AccountRepo
+	notify      *notify.Service
+	accessGuard *cache.AccessGuard
+	rdb         *redis.Client
+	pixels      *repo.PixelRepo
 }
 
 func NewAdminAccounts(r *repo.AccountRepo) *AdminAccounts {
@@ -26,15 +31,6 @@ func NewAdminAccounts(r *repo.AccountRepo) *AdminAccounts {
 }
 
 func (h *AdminAccounts) SetNotify(n *notify.Service) { h.notify = n }
-
-type accountInput struct {
-	Name                       string `json:"name"`
-	Slug                       string `json:"slug"`
-	Enabled                    *bool  `json:"enabled"`
-	SentEventsRetentionDays    *int   `json:"sent_events_retention_days"`
-	EventCountersRetentionDays *int   `json:"event_counters_retention_days"`
-	UpdateRetention            bool   `json:"update_retention"`
-}
 
 func (h *AdminAccounts) List(w http.ResponseWriter, r *http.Request) {
 	c, ok := auth.ClaimsFrom(r.Context())
@@ -59,7 +55,7 @@ func (h *AdminAccounts) Get(w http.ResponseWriter, r *http.Request) {
 	}
 
 	claims, _ := auth.ClaimsFrom(r.Context())
-	if !h.repo.CanAccess(r.Context(), claims, id) {
+	if !h.repo.CanAccess(r.Context(), claims, id) && !h.repo.CanManage(r.Context(), claims, id) {
 		writeError(w, http.StatusForbidden, "sem acesso a esta empresa")
 		return
 	}
@@ -142,7 +138,7 @@ func (h *AdminAccounts) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid id")
 		return
 	}
-	if !h.repo.CanAccess(r.Context(), c, id) {
+	if !h.repo.CanManage(r.Context(), c, id) {
 		writeError(w, http.StatusForbidden, "sem permissão para editar esta empresa")
 		return
 	}
@@ -174,6 +170,10 @@ func (h *AdminAccounts) Update(w http.ResponseWriter, r *http.Request) {
 		existing.Slug = s
 	}
 	if in.Enabled != nil {
+		if id == 1 && !*in.Enabled {
+			writeError(w, http.StatusBadRequest, "a empresa principal (ID #1) não pode ser pausada")
+			return
+		}
 		existing.Enabled = *in.Enabled
 	}
 	if in.UpdateRetention {
@@ -195,6 +195,9 @@ func (h *AdminAccounts) Update(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusInternalServerError, "update error: "+err.Error())
 		return
 	}
+	if in.Enabled != nil {
+		h.applyAccountPauseSideEffects(r.Context(), existing)
+	}
 	writeJSON(w, http.StatusOK, existing)
 }
 
@@ -214,7 +217,7 @@ func (h *AdminAccounts) Delete(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "a empresa principal (ID #1) não pode ser removida")
 		return
 	}
-	if !h.repo.CanAccess(r.Context(), c, id) {
+	if !h.repo.CanManage(r.Context(), c, id) {
 		writeError(w, http.StatusForbidden, "sem permissão para remover esta empresa")
 		return
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/renankeny/conversion-tracker/backend/internal/cache"
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/queue"
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
@@ -35,6 +36,7 @@ type Webhooks struct {
 	crmRepo     *repo.CRMRepo
 	sentEvents  *repo.SentEventRepo
 	refunds     *repo.RefundRepo
+	accessGuard *cache.AccessGuard
 	rdb         *redis.Client
 }
 
@@ -71,7 +73,11 @@ func (h *Webhooks) SetMetaAndCRMDeps(m *repo.MetaAccountRepo, crm *repo.CRMRepo,
 	h.sentEvents = se
 }
 
-func (h *Webhooks) SetRefundRepo(r *repo.RefundRepo) { h.refunds = r }
+func (h *Webhooks) SetRefundRepo(r *repo.RefundRepo)          { h.refunds = r }
+func (h *Webhooks) SetAccessGuard(g *cache.AccessGuard)       { h.accessGuard = g }
+func (h *Webhooks) isAccountPaused(ctx context.Context, accountID int64) bool {
+	return accountID > 0 && h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(ctx, accountID)
+}
 
 // ReplayWebhook reprocessa um webhook_log pelo ID.
 // Chamado pelo painel admin no endpoint POST /admin/webhook-logs/:id/replay.

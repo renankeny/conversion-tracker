@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -20,9 +21,39 @@ type Client struct {
 	mediaClient *http.Client
 }
 
+// NormalizeBaseURL limpa URLs da Evolution Go coladas com rotas do painel/docs (/manager, /swagger, /health, etc.).
+func NormalizeBaseURL(raw string) string {
+	trimmed := strings.TrimRight(strings.TrimSpace(raw), "/")
+	if trimmed == "" {
+		return ""
+	}
+	if !strings.Contains(trimmed, "://") {
+		trimmed = "https://" + strings.TrimLeft(trimmed, "/")
+	}
+	u, err := url.Parse(trimmed)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return strings.TrimRight(strings.TrimSpace(raw), "/")
+	}
+	path := strings.TrimRight(u.Path, "/")
+	lower := strings.ToLower(path)
+	for _, seg := range []string{"/manager", "/dashboard", "/swagger", "/docs", "/health", "/server/ok", "/instance"} {
+		if idx := strings.Index(lower, seg); idx >= 0 {
+			after := idx + len(seg)
+			if after == len(lower) || lower[after] == '/' {
+				path = strings.TrimRight(path[:idx], "/")
+				break
+			}
+		}
+	}
+	u.Path = path
+	u.RawQuery = ""
+	u.Fragment = ""
+	return strings.TrimRight(u.String(), "/")
+}
+
 func NewClient(baseURL, adminAPIKey string) *Client {
 	return &Client{
-		baseURL:     strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		baseURL:     NormalizeBaseURL(baseURL),
 		adminAPIKey: strings.TrimSpace(adminAPIKey),
 		httpClient:  &http.Client{Timeout: 12 * time.Second},
 		mediaClient: &http.Client{Timeout: 40 * time.Second},

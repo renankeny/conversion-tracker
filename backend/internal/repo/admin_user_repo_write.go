@@ -3,6 +3,7 @@ package repo
 import (
 	"context"
 	"fmt"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 )
@@ -56,6 +57,7 @@ func (r *AdminUserRepo) Create(ctx context.Context, u *AdminUserRecord) error {
 	if err := syncUserAccountsTx(ctx, tx, u.ID, u.AccountIDs); err != nil {
 		return err
 	}
+	u.Enabled = true
 	return tx.Commit(ctx)
 }
 
@@ -97,6 +99,21 @@ func (r *AdminUserRepo) Update(
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+func (r *AdminUserRepo) SetEnabled(ctx context.Context, id int64, enabled bool, reason string) (bool, error) {
+	tag, err := r.pool.Exec(ctx, `
+		UPDATE admin_users
+		SET enabled = $1,
+		    paused_at = CASE WHEN $1 THEN NULL ELSE NOW() END,
+		    pause_reason = CASE WHEN $1 THEN '' ELSE $2 END,
+		    updated_at = NOW()
+		WHERE id = $3
+	`, enabled, strings.TrimSpace(reason), id)
+	if err != nil {
+		return false, fmt.Errorf("set admin_user enabled: %w", err)
+	}
+	return tag.RowsAffected() > 0, nil
 }
 
 func (r *AdminUserRepo) Delete(ctx context.Context, id int64) (bool, error) {

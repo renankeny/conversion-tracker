@@ -67,17 +67,19 @@ type routeHandlers struct {
 	wsEvents            *handlers.WSEvents
 	apiKeysRepo         *repo.APIKeyRepo
 	sessions            *cache.SessionStore
+	accessGuard         *cache.AccessGuard
 	rateLimiter         *cache.RateLimiter
 	calibrator          *util.ShardCalibrator
 }
 
 type cacheSyncDeps struct {
-	rdb      *redis.Client
-	pixels   *repo.PixelRepo
-	branding *repo.BrandingRepo
-	urlMaps  *repo.URLMappingRepo
-	urls     *util.URLMapper
-	domains  *util.DomainSet
+	rdb         *redis.Client
+	pixels      *repo.PixelRepo
+	branding    *repo.BrandingRepo
+	urlMaps     *repo.URLMappingRepo
+	urls        *util.URLMapper
+	domains     *util.DomainSet
+	accessGuard *cache.AccessGuard
 }
 
 func startCacheInvalidationSync(ctx context.Context, d cacheSyncDeps) {
@@ -121,6 +123,14 @@ func startCacheInvalidationSync(ctx context.Context, d cacheSyncDeps) {
 				if byAcc, err := d.urlMaps.ActiveByAccountMap(evCtx); err == nil {
 					d.urls.SetByAccount(byAcc)
 				}
+			}
+		case "account_access":
+			if d.accessGuard != nil {
+				d.accessGuard.InvalidateAccount(ev.AccountID)
+			}
+		case "user_access":
+			if d.accessGuard != nil {
+				d.accessGuard.InvalidateUser(ev.UserID)
 			}
 		}
 	})

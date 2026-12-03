@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 
@@ -13,6 +15,43 @@ import (
 	"github.com/renankeny/conversion-tracker/backend/internal/uazapi"
 	"github.com/renankeny/conversion-tracker/backend/internal/util"
 )
+
+var rxNonSlug = regexp.MustCompile(`[^a-z0-9-]+`)
+
+// slugifyInstanceName gera um identificador compatível com Evolution Go e o limite de 54 chars da WAHA.
+func slugifyInstanceName(name string, accID int64) string {
+	s := strings.ToLower(strings.TrimSpace(name))
+	s = strings.NewReplacer(" ", "-", "_", "-").Replace(s)
+	s = strings.Trim(rxNonSlug.ReplaceAllString(s, ""), "-")
+	suffix := "-acc" + strconv.FormatInt(accID, 10) + "-" + strconv.FormatInt(time.Now().Unix()%100000, 10)
+	maxPrefix := 54 - len(suffix)
+	if maxPrefix < 4 {
+		maxPrefix = 4
+	}
+	if len(s) > maxPrefix {
+		s = strings.TrimRight(s[:maxPrefix], "-")
+	}
+	if s == "" {
+		s = "whatsapp"
+	}
+	return s + suffix
+}
+
+func buildProviderWebhookURL(publicAPIURL, provider, secret string) string {
+	if secret == "" {
+		return ""
+	}
+	switch domain.NormalizeWhatsAppProvider(provider) {
+	case domain.WhatsAppProviderWAHA:
+		return publicAPIURL + "/webhooks/waha/" + secret
+	case domain.WhatsAppProviderAPIPremium:
+		return publicAPIURL + "/webhooks/api-premium/" + secret
+	case domain.WhatsAppProviderUazapi:
+		return publicAPIURL + "/webhooks/uazapi/" + secret
+	default:
+		return publicAPIURL + "/webhooks/evolution/" + secret
+	}
+}
 
 func (h *AdminWhatsAppInstances) Update(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()

@@ -27,6 +27,9 @@ func (h *Webhooks) enqueueGenericPurchase(ctx context.Context, in purchaseInput,
 		h.logWebhook(ctx, in, rawInput, in.AccountID, "", in.ExternalID, "", "failed", reason)
 		return map[string]any{"received": true, "error": reason}, status
 	}
+	if h.isAccountPaused(ctx, in.AccountID) {
+		return map[string]any{"received": true, "queued": false, "reason": "account paused"}, http.StatusOK
+	}
 
 	user, err := h.findUser(ctx, in)
 	if err != nil {
@@ -85,6 +88,9 @@ func (h *Webhooks) enqueueGenericPurchase(ctx context.Context, in purchaseInput,
 	}
 	if !pixel.Enabled || pixel.AccountID != user.AccountID {
 		return map[string]any{"received": true, "matched_user": true, "queued": false, "reason": "pixel disabled"}, http.StatusOK
+	}
+	if h.isAccountPaused(ctx, pixel.AccountID) {
+		return map[string]any{"received": true, "matched_user": true, "queued": false, "reason": "account paused"}, http.StatusOK
 	}
 
 	val := in.Value

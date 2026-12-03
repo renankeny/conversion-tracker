@@ -6,10 +6,7 @@ import (
 	"encoding/json"
 	"log/slog"
 	"net/http"
-	"regexp"
-	"strconv"
 	"strings"
-	"time"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/evolution"
@@ -40,36 +37,6 @@ func randomHexToken(byteLen int) string {
 	b := make([]byte, byteLen)
 	_, _ = rand.Read(b)
 	return hex.EncodeToString(b)
-}
-
-var rxNonSlug = regexp.MustCompile(`[^a-z0-9-]+`)
-
-func slugifyInstanceName(name string, accID int64) string {
-	s := strings.ToLower(strings.TrimSpace(name))
-	s = strings.ReplaceAll(s, " ", "-")
-	s = strings.ReplaceAll(s, "_", "-")
-	s = rxNonSlug.ReplaceAllString(s, "")
-	s = strings.Trim(s, "-")
-	if s == "" {
-		s = "whatsapp"
-	}
-	return s + "-acc" + strconv.FormatInt(accID, 10) + "-" + strconv.FormatInt(time.Now().Unix()%100000, 10)
-}
-
-func buildProviderWebhookURL(publicAPIURL, provider, secret string) string {
-	if secret == "" {
-		return ""
-	}
-	switch domain.NormalizeWhatsAppProvider(provider) {
-	case domain.WhatsAppProviderWAHA:
-		return publicAPIURL + "/webhooks/waha/" + secret
-	case domain.WhatsAppProviderAPIPremium:
-		return publicAPIURL + "/webhooks/api-premium/" + secret
-	case domain.WhatsAppProviderUazapi:
-		return publicAPIURL + "/webhooks/uazapi/" + secret
-	default:
-		return publicAPIURL + "/webhooks/evolution/" + secret
-	}
 }
 
 func (h *AdminWhatsAppInstances) buildWebhookURL(secret string) string {

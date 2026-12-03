@@ -1,12 +1,14 @@
 <template>
   <div class="client-portal-shell">
-    <div v-if="state.notFound" class="portal-state-box">
+    <AccessSuspendedView v-if="state.suspended?.active" :info="state.suspended" public-mode />
+
+    <div v-if="!state.suspended?.active && state.notFound" class="portal-state-box">
       <div class="mb-4 flex justify-center"><BrandLogo size="md" show-tagline /></div>
       <h1>Link indisponível</h1>
       <p>Esse link de visualização é inválido ou foi desativado. Peça um novo link a quem compartilhou.</p>
     </div>
 
-    <div v-else-if="state.loadError && !state.metaLoaded" class="portal-state-box">
+    <div v-if="!state.suspended?.active && !state.notFound && state.loadError && !state.metaLoaded" class="portal-state-box">
       <div class="mb-4 flex justify-center"><BrandLogo size="md" show-tagline /></div>
       <h1>Falha temporária de conexão</h1>
       <p class="mb-4">{{ state.loadError }}</p>
@@ -17,7 +19,7 @@
       </div>
     </div>
 
-    <template v-else>
+    <template v-if="!state.suspended?.active && !state.notFound && (!state.loadError || state.metaLoaded)">
       <ClientPortalSidebar
         :token="token"
         :pixel-label="state.pixelLabel"
@@ -59,7 +61,9 @@ const enforceAllowedTab = () => {
   const base = `/cliente/${encodeURIComponent(token)}`
   if (route.path.endsWith('/crm') && !showCrm.value) {
     void navigateTo(base, { replace: true })
-  } else if (route.path.endsWith('/conversas') && !showConversations.value) {
+    return
+  }
+  if (route.path.endsWith('/conversas') && !showConversations.value) {
     void navigateTo(base, { replace: true })
   }
 }

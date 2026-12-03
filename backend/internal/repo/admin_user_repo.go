@@ -18,6 +18,9 @@ type AdminUserRecord struct {
 	Name         string
 	Phone        string
 	Role         string
+	Enabled      bool
+	PausedAt     *time.Time
+	PauseReason  string
 	AccountID    *int64
 	AccountIDs   []int64
 	ParentID     *int64
@@ -49,7 +52,8 @@ const adminUserAccountsArraySQL = `COALESCE(
 
 func (r *AdminUserRepo) ListSubordinates(ctx context.Context, isOwner bool, userID int64) ([]AdminUserRecord, error) {
 	const q = `SELECT id, email, COALESCE(name, ''), COALESCE(phone, ''),
-		COALESCE(role, 'admin'), account_id, ` + adminUserAccountsArraySQL + `,
+		COALESCE(role, 'admin'), COALESCE(enabled, TRUE), paused_at, COALESCE(pause_reason, ''),
+		account_id, ` + adminUserAccountsArraySQL + `,
 		parent_id, permissions, created_at, updated_at
 		FROM admin_users
 		WHERE $1::boolean OR parent_id = $2 OR id = $2
@@ -65,7 +69,7 @@ func (r *AdminUserRepo) ListSubordinates(ctx context.Context, isOwner bool, user
 	for rows.Next() {
 		var u AdminUserRecord
 		if err := rows.Scan(
-			&u.ID, &u.Email, &u.Name, &u.Phone, &u.Role,
+			&u.ID, &u.Email, &u.Name, &u.Phone, &u.Role, &u.Enabled, &u.PausedAt, &u.PauseReason,
 			&u.AccountID, &u.AccountIDs, &u.ParentID, &u.Permissions, &u.CreatedAt, &u.UpdatedAt,
 		); err != nil {
 			return nil, fmt.Errorf("scan admin_users: %w", err)
@@ -80,12 +84,13 @@ func (r *AdminUserRepo) ListSubordinates(ctx context.Context, isOwner bool, user
 
 func (r *AdminUserRepo) FindByID(ctx context.Context, id int64) (*AdminUserRecord, error) {
 	const q = `SELECT id, email, COALESCE(name, ''), COALESCE(phone, ''),
-		COALESCE(role, 'admin'), account_id, ` + adminUserAccountsArraySQL + `,
+		COALESCE(role, 'admin'), COALESCE(enabled, TRUE), paused_at, COALESCE(pause_reason, ''),
+		account_id, ` + adminUserAccountsArraySQL + `,
 		parent_id, permissions, created_at, updated_at
 		FROM admin_users WHERE id = $1`
 	var u AdminUserRecord
 	err := r.pool.QueryRow(ctx, q, id).Scan(
-		&u.ID, &u.Email, &u.Name, &u.Phone, &u.Role,
+		&u.ID, &u.Email, &u.Name, &u.Phone, &u.Role, &u.Enabled, &u.PausedAt, &u.PauseReason,
 		&u.AccountID, &u.AccountIDs, &u.ParentID, &u.Permissions, &u.CreatedAt, &u.UpdatedAt,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -101,13 +106,14 @@ func (r *AdminUserRepo) FindByID(ctx context.Context, id int64) (*AdminUserRecor
 }
 
 func (r *AdminUserRepo) FindByEmailForAuth(ctx context.Context, email string) (*AdminUserRecord, error) {
-	const q = `SELECT id, password_hash, COALESCE(role, 'superadmin'), account_id, ` + adminUserAccountsArraySQL + `,
+	const q = `SELECT id, password_hash, COALESCE(role, 'superadmin'), COALESCE(enabled, TRUE), paused_at, COALESCE(pause_reason, ''),
+		account_id, ` + adminUserAccountsArraySQL + `,
 		parent_id, permissions, COALESCE(name, ''), COALESCE(phone, ''), preferences
 		FROM admin_users WHERE email = $1`
 	var u AdminUserRecord
 	u.Email = email
 	err := r.pool.QueryRow(ctx, q, email).Scan(
-		&u.ID, &u.PasswordHash, &u.Role, &u.AccountID, &u.AccountIDs,
+		&u.ID, &u.PasswordHash, &u.Role, &u.Enabled, &u.PausedAt, &u.PauseReason, &u.AccountID, &u.AccountIDs,
 		&u.ParentID, &u.Permissions, &u.Name, &u.Phone, &u.Preferences,
 	)
 	if errors.Is(err, pgx.ErrNoRows) {

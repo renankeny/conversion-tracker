@@ -1,7 +1,6 @@
 package handlers
 
 import (
-	"errors"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -9,7 +8,6 @@ import (
 
 	"github.com/renankeny/conversion-tracker/backend/internal/cache"
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
-	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 	"github.com/renankeny/conversion-tracker/backend/internal/service"
 	"github.com/renankeny/conversion-tracker/backend/internal/util"
 	"github.com/renankeny/conversion-tracker/backend/internal/wshub"
@@ -39,6 +37,12 @@ func (h *Events) handle(w http.ResponseWriter, r *http.Request, req sendRequest)
 	}
 
 	if req.EventType == domain.EventInit {
+		if req.PixelName != "" && h.accessGuard != nil {
+			if p, perr := h.pixels.FindByNameOrToken(ctx, req.PixelName); perr == nil && p != nil && !h.accessGuard.IsAccountEnabled(ctx, p.AccountID) {
+				writeError(w, http.StatusForbidden, "account paused")
+				return
+			}
+		}
 		setFirstPartyTrackingCookies(w, r, h.trackingTargetHost, "", req)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"city":              city,
@@ -63,18 +67,8 @@ func (h *Events) handle(w http.ResponseWriter, r *http.Request, req sendRequest)
 		return
 	}
 
-	pixel, err := h.pixels.FindByNameOrToken(ctx, req.PixelName)
-	if err != nil {
-		if errors.Is(err, repo.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "unknown pixelName: "+req.PixelName)
-			return
-		}
-		slog.Error("find pixel", "err", err, "pixel_name", req.PixelName)
-		writeError(w, http.StatusInternalServerError, "internal error")
-		return
-	}
-	if !pixel.Enabled {
-		writeError(w, http.StatusForbidden, "pixel disabled")
+	pixel, ok := h.resolveActivePixel(ctx, w, req.PixelName)
+	if !ok {
 		return
 	}
 

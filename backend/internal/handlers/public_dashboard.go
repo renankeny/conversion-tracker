@@ -28,13 +28,31 @@ type PublicDashboard struct {
 	whatsapp     *repo.WhatsAppRepo
 	aiRepo       *repo.WhatsAppAIRepo
 	qcache       *cache.QueryCache
+	accessGuard  *cache.AccessGuard
 }
 
 func NewPublicDashboard(pixels *repo.PixelRepo, stats *repo.StatsRepo, counters *repo.EventCounterRepo, sent *repo.SentEventRepo) *PublicDashboard {
 	return &PublicDashboard{pixels: pixels, stats: stats, counters: counters, sent: sent}
 }
 
-func (h *PublicDashboard) SetQueryCache(qc *cache.QueryCache) { h.qcache = qc }
+func (h *PublicDashboard) SetQueryCache(qc *cache.QueryCache)   { h.qcache = qc }
+func (h *PublicDashboard) SetAccessGuard(g *cache.AccessGuard)  { h.accessGuard = g }
+
+// GuardAccountActive bloqueia todos os endpoints do portal público quando a empresa está pausada.
+func (h *PublicDashboard) GuardAccountActive(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if h.accessGuard != nil {
+			token := chi.URLParam(r, "token")
+			if p, err := h.pixels.FindByDashboardShareToken(r.Context(), token); err == nil && p != nil {
+				if st := h.accessGuard.GetAccountState(r.Context(), p.AccountID); !st.Enabled {
+					writeAccessSuspended(w, domain.NewAccountSuspendedInfo(p.AccountID, st.Name, st.Reason))
+					return
+				}
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
+}
 
 func (h *PublicDashboard) writeCached(w http.ResponseWriter, r *http.Request, endpoint string, p *domain.Pixel, to time.Time, loader func(context.Context) (any, error)) {
 	ver := h.qcache.DashboardVersion(r.Context(), p.AccountID)

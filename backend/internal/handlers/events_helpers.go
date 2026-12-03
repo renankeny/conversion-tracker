@@ -10,10 +10,33 @@ import (
 	"time"
 
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
+	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 	"github.com/renankeny/conversion-tracker/backend/internal/traffic"
 	"github.com/renankeny/conversion-tracker/backend/internal/util"
 	"github.com/renankeny/conversion-tracker/backend/internal/wshub"
 )
+
+func (h *Events) resolveActivePixel(ctx context.Context, w http.ResponseWriter, pixelName string) (*domain.Pixel, bool) {
+	pixel, err := h.pixels.FindByNameOrToken(ctx, pixelName)
+	if err != nil {
+		if err == repo.ErrNotFound {
+			writeError(w, http.StatusNotFound, "unknown pixelName: "+pixelName)
+			return nil, false
+		}
+		slog.Error("find pixel", "err", err, "pixel_name", pixelName)
+		writeError(w, http.StatusInternalServerError, "internal error")
+		return nil, false
+	}
+	if !pixel.Enabled {
+		writeError(w, http.StatusForbidden, "pixel disabled")
+		return nil, false
+	}
+	if h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(ctx, pixel.AccountID) {
+		writeError(w, http.StatusForbidden, "account paused")
+		return nil, false
+	}
+	return pixel, true
+}
 
 // upsertTrackedUser cria/atualiza o tracked user de acordo com o eventType,
 // incluindo UpdateUserData (tf('updateUser')) e eventos customizados.

@@ -72,8 +72,10 @@
 import { ref, reactive, onMounted } from 'vue'
 import { Mail, Lock, Eye, EyeOff, AlertCircle, ArrowRight } from 'lucide-vue-next'
 import { useAuth } from '~/composables/useAuth'
+import { resolveSafeRedirect } from '~/utils/cookies'
 import { errorMessage as extractErrorMessage } from '~/utils/errorMessage'
 
+const route = useRoute()
 const { login } = useAuth()
 
 const credentials = reactive({
@@ -112,11 +114,12 @@ const handleSubmit = async () => {
       password: credentials.password,
       remember_me: credentials.remember_me,
     })
+    const target = resolveSafeRedirect(route.query.redirect)
     if (import.meta.client) {
-      window.location.href = '/'
+      window.location.href = target
       return
     }
-    await navigateTo('/', { replace: true })
+    await navigateTo(target, { replace: true })
   } catch (err: unknown) {
     errorMessage.value = extractErrorMessage(err, 'Credenciais inválidas ou erro no servidor.')
   } finally {

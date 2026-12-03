@@ -4,9 +4,106 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
+
+	"github.com/renankeny/conversion-tracker/backend/internal/auth"
+	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 )
+
+// SetEnabled pausa ou reativa uma empresa e retorna o registro atualizado.
+func (r *AccountRepo) SetEnabled(ctx context.Context, accountID int64, enabled bool, reason string) (*domain.Account, error) {
+	const q = `UPDATE accounts
+		SET enabled = $1,
+		    paused_at = CASE WHEN $1 THEN NULL ELSE NOW() END,
+		    pause_reason = CASE WHEN $1 THEN '' ELSE $2 END,
+		    updated_at = NOW()
+		WHERE id = $3
+		RETURNING ` + accountColumns
+	return scanAccount(r.pool.QueryRow(ctx, q, enabled, strings.TrimSpace(reason), accountID))
+}
+
+// CanManage verifica se o usuário pode administrar (editar, pausar ou reativar) a empresa,
+// incluindo empresas pausadas criadas por ele mesmo ou por seus subordinados.
+func (r *AccountRepo) CanManage(ctx context.Context, c *auth.Claims, accountID int64) bool {
+	if c == nil || accountID <= 0 || c.IsAPIKey() || c.Role == "employee" || c.Role == "member" {
+		return false
+	}
+	if c.IsOwner() {
+		return true
+	}
+	if r.pool == nil {
+		return c.AccountID == accountID
+	}
+	var ok bool
+	const q = `SELECT EXISTS(
+		SELECT 1 FROM accounts
+		WHERE id = $1 AND (
+			owner_id = $2
+			OR owner_id IN (SELECT id FROM admin_users WHERE parent_id = $2)
+		)
+	)`
+	_ = r.pool.QueryRow(ctx, q, accountID, c.UserID).Scan(&ok)
+	return ok
+}
+
+// UserAccountAccessSummary resume as empresas acessíveis a um usuário no momento do login.
+type UserAccountAccessSummary struct {
+	FirstActiveID   int64
+	ActiveCount     int
+	FirstPausedID   int64
+	FirstPausedName string
+	FirstPausedWhy  string
+	PausedCount     int
+}
+
+// SummarizeUserAccounts verifica se um usuário não-owner tem ao menos uma empresa ativa disponível.
+func (r *AccountRepo) SummarizeUserAccounts(ctx context.Context, userID int64, role string) UserAccountAccessSummary {
+	var out UserAccountAccessSummary
+	if r == nil || r.pool == nil || userID <= 0 {
+		return out
+	}
+	q := `SELECT id, name, enabled, COALESCE(pause_reason, '') FROM accounts
+		WHERE owner_id = $1
+		   OR owner_id IN (SELECT id FROM admin_users WHERE parent_id = $1)
+		   OR id = (SELECT COALESCE(account_id, 0) FROM admin_users WHERE id = $1)
+		   OR EXISTS (SELECT 1 FROM admin_user_accounts ua WHERE ua.user_id = $1 AND ua.account_id = accounts.id)
+		ORDER BY enabled DESC, id ASC`
+	if role == "employee" {
+		q = `SELECT id, name, enabled, COALESCE(pause_reason, '') FROM accounts
+			WHERE id = (SELECT COALESCE(account_id, 0) FROM admin_users WHERE id = $1)
+			   OR EXISTS (SELECT 1 FROM admin_user_accounts ua WHERE ua.user_id = $1 AND ua.account_id = accounts.id)
+			ORDER BY enabled DESC, id ASC`
+	}
+	rows, err := r.pool.Query(ctx, q, userID)
+	if err != nil {
+		return out
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id int64
+		var name, reason string
+		var enabled bool
+		if rows.Scan(&id, &name, &enabled, &reason) != nil {
+			continue
+		}
+		if enabled {
+			out.ActiveCount++
+			if out.FirstActiveID == 0 {
+				out.FirstActiveID = id
+			}
+			continue
+		}
+		out.PausedCount++
+		if out.FirstPausedID == 0 {
+			out.FirstPausedID = id
+			out.FirstPausedName = name
+			out.FirstPausedWhy = reason
+		}
+	}
+	return out
+}
 
 // UpdateEventLabelOverrides atualiza apenas os nomes customizados de eventos
 // da conta (cards/funil da dashboard). Cada empresa tem os seus próprios.

@@ -8,6 +8,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 
+	"github.com/renankeny/conversion-tracker/backend/internal/cache"
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/geoip"
 	"github.com/renankeny/conversion-tracker/backend/internal/notify"
@@ -26,6 +27,7 @@ type Events struct {
 	urls        *util.URLMapper
 	crmRepo            *repo.CRMRepo
 	notify             *notify.Service
+	accessGuard        *cache.AccessGuard
 	rdb                *redis.Client
 	trackingTargetHost string
 	recentDedup        sync.Map // fallback local caso o Redis esteja temporariamente indisponível
@@ -49,6 +51,10 @@ func (h *Events) SetRedis(rdb *redis.Client) {
 
 func (h *Events) SetNotify(n *notify.Service) {
 	h.notify = n
+}
+
+func (h *Events) SetAccessGuard(g *cache.AccessGuard) {
+	h.accessGuard = g
 }
 
 func (h *Events) SetTrackingTargetHost(host string) {

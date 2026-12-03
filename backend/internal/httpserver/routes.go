@@ -109,6 +109,7 @@ func registerAdminAndMCPRoutes(r chi.Router, deps Deps, h routeHandlers, mcpSrv 
 	r.Group(func(r chi.Router) {
 		r.Use(ShardSyncMiddleware(h.calibrator))
 		r.Use(AuthMiddlewareWithSessions(deps.JWT, h.apiKeysRepo, h.sessions))
+		r.Use(AccessSuspensionMiddleware(h.accessGuard))
 		r.Use(TenantMiddlewareWithSessions(deps.Pool, h.sessions))
 		r.Use(MaxBodyBytes(4 * 1024 * 1024))
 

@@ -92,16 +92,16 @@ func handleWAHADisconnectSignal(ctx context.Context, deps Deps, inst *domain.Wha
 	if strings.EqualFold(inst.ConnectionStatus, "CLOSED") || strings.EqualFold(inst.ConnectionStatus, "DISCONNECTED") {
 		return
 	}
-	nowUnix := time.Now().Unix()
+	pendingToken := time.Now().UnixNano()
 	if deps.Enqueuer != nil {
-		if !markPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, nowUnix) {
+		if !markPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
 			return
 		}
 		err := deps.Enqueuer.EnqueueWhatsAppDisconnectCheck(ctx, WhatsAppVerifyDisconnectPayload{
 			AccountID:       inst.AccountID,
 			InstanceID:      inst.ID,
 			Event:           event,
-			TriggeredAtUnix: nowUnix,
+			TriggeredAtUnix: pendingToken,
 		}, whatsappDisconnectGracePeriod)
 		if err == nil {
 			slog.Debug("waha transient disconnect queued for confirmation", "instance_id", inst.ID, "event", event)
@@ -109,11 +109,14 @@ func handleWAHADisconnectSignal(ctx context.Context, deps Deps, inst *domain.Wha
 		}
 		clearPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID)
 	}
-	_ = verifyAndConfirmWAHADisconnect(ctx, deps, inst, event, true)
+	_ = verifyAndConfirmWAHADisconnect(ctx, deps, inst, event, 0, true)
 }
 
-func verifyAndConfirmWAHADisconnect(ctx context.Context, deps Deps, inst *domain.WhatsAppInstance, event string, confirmOnNetErr bool) error {
+func verifyAndConfirmWAHADisconnect(ctx context.Context, deps Deps, inst *domain.WhatsAppInstance, event string, pendingToken int64, confirmOnNetErr bool) error {
 	if inst.ServerURL == "" || inst.InstanceName == "" {
+		if pendingToken > 0 && !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
+			return nil
+		}
 		applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, false)
 		return nil
 	}
@@ -121,11 +124,17 @@ func verifyAndConfirmWAHADisconnect(ctx context.Context, deps Deps, inst *domain
 	sess, err := cli.GetSession(ctx, inst.InstanceName)
 	if err != nil {
 		if errors.Is(err, waha.ErrSessionNotFound) {
+			if pendingToken > 0 && !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
+				return nil
+			}
 			applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, true)
 			return nil
 		}
 		if !confirmOnNetErr {
 			return fmt.Errorf("probe waha session %d: %w", inst.ID, err)
+		}
+		if pendingToken > 0 && !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
+			return nil
 		}
 		applyConfirmedWhatsAppDisconnect(ctx, deps, inst, event, false)
 		return nil
@@ -142,6 +151,9 @@ func verifyAndConfirmWAHADisconnect(ctx context.Context, deps Deps, inst *domain
 		if deps.WhatsApp != nil {
 			_ = deps.WhatsApp.UpdateInstanceOwnerAndProfile(ctx, inst.ID, "OPEN", ownerBare, profName, inst.ProfilePicURL)
 		}
+		return nil
+	}
+	if pendingToken > 0 && !matchesPendingWhatsAppDisconnect(ctx, deps.Redis, inst.ID, pendingToken) {
 		return nil
 	}
 	resetSession := status == "STOPPED" || status == "SCAN_QR_CODE" || sess.Me == nil

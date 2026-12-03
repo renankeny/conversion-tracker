@@ -31,6 +31,9 @@ func makeWhatsAppEventHandler(deps Deps) func(context.Context, *asynq.Task) erro
 		if inst == nil || !inst.Enabled {
 			return nil
 		}
+		if deps.AccessGuard != nil && !deps.AccessGuard.IsAccountEnabled(ctx, inst.AccountID) {
+			return nil
+		}
 
 		if HandleWhatsAppLifecycleEvent(ctx, deps, inst, payload.Event, payload.Data) {
 			return nil

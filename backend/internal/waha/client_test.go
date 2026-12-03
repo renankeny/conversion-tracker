@@ -3,6 +3,7 @@ package waha
 import (
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -10,8 +11,49 @@ import (
 	"testing"
 )
 
+func TestNormalizeBaseURLAndSessionConfig(t *testing.T) {
+	cases := map[string]string{
+		"https://waha.example.com/dashboard/":         "https://waha.example.com",
+		"https://waha.example.com/dashboard":          "https://waha.example.com",
+		"https://waha.example.com/dashboard/sessions": "https://waha.example.com",
+		"https://waha.example.com/api/":               "https://waha.example.com",
+		"https://waha.example.com/api/sessions":       "https://waha.example.com",
+		"https://waha.example.com/swagger/index.html": "https://waha.example.com",
+		"waha.example.com/dashboard/":                 "https://waha.example.com",
+		"https://proxy.example.com/waha/dashboard":    "https://proxy.example.com/waha",
+		"https://waha.example.com/":                   "https://waha.example.com",
+	}
+	for in, want := range cases {
+		if got := NormalizeBaseURL(in); got != want {
+			t.Fatalf("NormalizeBaseURL(%q) = %q, want %q", in, got, want)
+		}
+	}
+
+	cfg := defaultSessionConfig("https://api.example/webhooks/waha/sec1")
+	if cfg.Noweb == nil || cfg.Noweb.Store == nil || !cfg.Noweb.Store.Enabled || cfg.Noweb.Store.FullSync || cfg.Noweb.MarkOnline {
+		t.Fatalf("unexpected default noweb config: %+v", cfg.Noweb)
+	}
+	if len(cfg.Webhooks) != 1 || cfg.Webhooks[0].Retries == nil || cfg.Webhooks[0].Retries.Attempts != 3 {
+		t.Fatalf("expected webhook with retries, got %+v", cfg.Webhooks)
+	}
+	if !needsWebhookMerge(&SessionConfig{Webhooks: []WebhookConfig{{URL: "https://api.example/webhooks/waha/sec1", Events: []string{"message"}}}}, "https://api.example/webhooks/waha/sec1") {
+		t.Fatal("expected webhook missing session.status/message.any to trigger merge")
+	}
+	if needsWebhookMerge(&cfg, "https://api.example/webhooks/waha/sec1") {
+		t.Fatal("expected valid webhook config not to trigger merge")
+	}
+
+	merged := mergeSessionConfig(&SessionConfig{
+		Webhooks: []WebhookConfig{{URL: "https://n8n.example/hook", Events: []string{"message"}}},
+		Noweb:    &NowebConfig{MarkOnline: true, Store: &NowebStoreConfig{Enabled: true, FullSync: true}},
+	}, "https://api.example/webhooks/waha/sec1")
+	if len(merged.Webhooks) != 2 || merged.Noweb == nil || !merged.Noweb.Store.FullSync {
+		t.Fatalf("expected merge to preserve third-party webhook and enabled noweb store, got %+v", merged)
+	}
+}
+
 func TestHealthCheckAndSessionLifecycle(t *testing.T) {
-	var createdWebhook string
+	var createdPayload map[string]any
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Api-Key") != "secret-key" {
 			w.WriteHeader(http.StatusUnauthorized)
@@ -24,7 +66,7 @@ func TestHealthCheckAndSessionLifecycle(t *testing.T) {
 		case r.Method == http.MethodGet && r.URL.Path == "/api/sessions":
 			_, _ = w.Write([]byte(`[{"name":"cli-1","status":"WORKING"}]`))
 		case r.Method == http.MethodPost && r.URL.Path == "/api/sessions":
-			createdWebhook = "ok"
+			_ = json.NewDecoder(r.Body).Decode(&createdPayload)
 			_, _ = w.Write([]byte(`{"name":"cli-2","status":"STARTING"}`))
 		case r.Method == http.MethodGet && r.URL.Path == "/api/cli-2/auth/qr":
 			b64 := base64.StdEncoding.EncodeToString([]byte("fakepng"))
@@ -41,7 +83,7 @@ func TestHealthCheckAndSessionLifecycle(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	cli := NewClient(srv.URL, "secret-key")
+	cli := NewClient(srv.URL+"/dashboard/", "secret-key")
 	ctx := context.Background()
 
 	h, err := cli.HealthCheck(ctx)
@@ -53,7 +95,7 @@ func TestHealthCheckAndSessionLifecycle(t *testing.T) {
 	}
 
 	sess, err := cli.CreateAndStartSession(ctx, "cli-2", "https://api.example/webhooks/waha/sec")
-	if err != nil || createdWebhook != "ok" || sess.Name != "cli-2" {
+	if err != nil || createdPayload == nil || sess.Name != "cli-2" {
 		t.Fatalf("CreateAndStartSession failed: sess=%+v err=%v", sess, err)
 	}
 

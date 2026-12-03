@@ -109,3 +109,92 @@ func TestSyncEvolutionLiveStatusPreservesPairedSessionWhenOffline(t *testing.T) 
 		t.Fatalf("expected unpaired instance -> CLOSED with cleared owner, got status=%s owner=%q", inst.ConnectionStatus, inst.OwnerJID)
 	}
 }
+
+func TestSyncEvolutionLiveStatusRespectsReconnectingAndPermanentLogout(t *testing.T) {
+	prevWait := evolutionReconnectRetryWait
+	evolutionReconnectRetryWait = 5 * time.Millisecond
+	defer func() { evolutionReconnectRetryWait = prevWait }()
+
+	reason := "Reconnecting"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/instance/status":
+			_, _ = w.Write([]byte(`{"data":{"connected":false,"loggedIn":false}}`))
+		case "/instance/info/evo-uuid-3":
+			_, _ = w.Write([]byte(`{"data":{"id":"evo-uuid-3","jid":"5511988887777@s.whatsapp.net","connected":false,"disconnect_reason":"` + reason + `"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	inst := &domain.WhatsAppInstance{
+		ID:               12,
+		EvolutionUUID:    "evo-uuid-3",
+		InstanceToken:    "tok_3",
+		ServerURL:        srv.URL,
+		ServerAPIKey:     "adm_key",
+		ConnectionStatus: "OPEN",
+		OwnerJID:         "5511988887777@s.whatsapp.net",
+		ProfileName:      "Comercial",
+		ProfilePicURL:    "https://cdn.example/comercial.jpg",
+	}
+
+	if err := syncEvolutionLiveStatus(context.Background(), nil, inst); err != nil {
+		t.Fatalf("unexpected error while reconnecting: %v", err)
+	}
+	if inst.ConnectionStatus != "OPEN" {
+		t.Fatalf("expected OPEN preserved while Evolution Go reports Reconnecting, got %s", inst.ConnectionStatus)
+	}
+
+	reason = "401"
+	if err := syncEvolutionLiveStatus(context.Background(), nil, inst); err != nil {
+		t.Fatalf("unexpected error on permanent 401 logout: %v", err)
+	}
+	if inst.ConnectionStatus != "CLOSED" || inst.OwnerJID != "" {
+		t.Fatalf("expected permanent 401 logout -> CLOSED with cleared owner, got status=%s owner=%q", inst.ConnectionStatus, inst.OwnerJID)
+	}
+}
+
+func TestSyncEvolutionLiveStatusRespectsReconnectingAndRealLogout(t *testing.T) {
+	prevWait := evolutionReconnectRetryWait
+	evolutionReconnectRetryWait = 5 * time.Millisecond
+	defer func() { evolutionReconnectRetryWait = prevWait }()
+
+	reason := "Reconnecting"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/instance/status":
+			_, _ = w.Write([]byte(`{"data":{"connected":false,"loggedIn":false}}`))
+		case "/instance/info/evo-uuid-3":
+			_, _ = w.Write([]byte(`{"data":{"id":"evo-uuid-3","jid":"5511988887777@s.whatsapp.net","connected":false,"disconnect_reason":"` + reason + `"}}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	inst := &domain.WhatsAppInstance{
+		ID: 12, EvolutionUUID: "evo-uuid-3", InstanceToken: "tok_3",
+		ServerURL: srv.URL, ServerAPIKey: "adm_key", ConnectionStatus: "OPEN",
+		OwnerJID: "5511988887777@s.whatsapp.net", ProfileName: "Comercial",
+	}
+
+	if err := syncEvolutionLiveStatus(context.Background(), nil, inst); err != nil {
+		t.Fatalf("unexpected sync error while reconnecting: %v", err)
+	}
+	if inst.ConnectionStatus != "OPEN" {
+		t.Fatalf("expected OPEN preserved while Evolution Go reports Reconnecting, got %s", inst.ConnectionStatus)
+	}
+
+	// Em logout definitivo (401), encerra sessão mesmo que JID ainda esteja no banco da Evolution Go.
+	reason = "401"
+	if err := syncEvolutionLiveStatus(context.Background(), nil, inst); err != nil {
+		t.Fatalf("unexpected sync error on permanent logout: %v", err)
+	}
+	if inst.ConnectionStatus != "CLOSED" || inst.OwnerJID != "" {
+		t.Fatalf("expected permanent logout -> CLOSED with cleared owner, got status=%s owner=%q", inst.ConnectionStatus, inst.OwnerJID)
+	}
+}

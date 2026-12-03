@@ -20,7 +20,7 @@ func (h *WebhookEvolution) HandleWAHABySecret(w http.ResponseWriter, r *http.Req
 		return
 	}
 	inst, err := h.repo.GetInstanceByWebhookSecret(r.Context(), secret)
-	if err != nil || inst == nil {
+	if err != nil || inst == nil || (h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(r.Context(), inst.AccountID)) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}

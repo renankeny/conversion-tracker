@@ -22,8 +22,18 @@ func NewAdminWhatsAppServers(repo *repo.WhatsAppRepo) *AdminWhatsAppServers {
 	return &AdminWhatsAppServers{repo: repo}
 }
 
-func validateDirectServerURL(rawURL string) (string, bool) {
-	clean, err := util.ValidateServiceEndpointURL(rawURL)
+func normalizeDirectServerURL(provider, rawURL string) string {
+	if strings.TrimSpace(rawURL) == "" {
+		return ""
+	}
+	if domain.NormalizeWhatsAppServerProvider(provider) == domain.WhatsAppProviderWAHA {
+		return waha.NormalizeBaseURL(rawURL)
+	}
+	return evolution.NormalizeBaseURL(rawURL)
+}
+
+func validateDirectServerURL(provider, rawURL string) (string, bool) {
+	clean, err := util.ValidateServiceEndpointURL(normalizeDirectServerURL(provider, rawURL))
 	return clean, err == nil
 }
 
@@ -86,7 +96,7 @@ func (h *AdminWhatsAppServers) Upsert(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	provider := domain.NormalizeWhatsAppServerProvider(in.Provider)
-	cleanURL, ok := validateDirectServerURL(in.URL)
+	cleanURL, ok := validateDirectServerURL(provider, in.URL)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "URL inválida ou bloqueada por segurança")
 		return
@@ -129,7 +139,7 @@ func (h *AdminWhatsAppServers) Test(w http.ResponseWriter, r *http.Request) {
 	_ = json.NewDecoder(r.Body).Decode(&in)
 
 	provider := domain.NormalizeWhatsAppServerProvider(in.Provider)
-	targetURL := strings.TrimRight(strings.TrimSpace(in.URL), "/")
+	targetURL := normalizeDirectServerURL(provider, in.URL)
 	targetKey := strings.TrimSpace(in.APIKey)
 
 	if targetURL == "" || targetKey == "" {
@@ -138,18 +148,19 @@ func (h *AdminWhatsAppServers) Test(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusBadRequest, "informe a URL e API Key ou salve o servidor primeiro")
 			return
 		}
-		if targetURL == "" {
-			targetURL = saved.URL
-		} else if targetKey == "" && targetURL != strings.TrimRight(strings.TrimSpace(saved.URL), "/") {
+		if targetURL != "" && targetKey == "" && targetURL != normalizeDirectServerURL(provider, saved.URL) {
 			writeError(w, http.StatusBadRequest, "informe a API Key ao testar uma URL diferente da salva")
 			return
+		}
+		if targetURL == "" {
+			targetURL = saved.URL
 		}
 		if targetKey == "" {
 			targetKey = saved.APIKey
 		}
 	}
 
-	cleanURL, ok := validateDirectServerURL(targetURL)
+	cleanURL, ok := validateDirectServerURL(provider, targetURL)
 	if !ok {
 		writeError(w, http.StatusBadRequest, "URL inválida")
 		return

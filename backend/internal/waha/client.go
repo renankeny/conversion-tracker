@@ -36,7 +36,7 @@ type Client struct {
 
 func NewClient(baseURL, apiKey string) *Client {
 	return &Client{
-		baseURL:     strings.TrimRight(strings.TrimSpace(baseURL), "/"),
+		baseURL:     NormalizeBaseURL(baseURL),
 		apiKey:      strings.TrimSpace(apiKey),
 		httpClient:  &http.Client{Timeout: 15 * time.Second},
 		mediaClient: &http.Client{Timeout: 45 * time.Second},
@@ -86,56 +86,7 @@ func (c *Client) doJSON(ctx context.Context, cli *http.Client, method, path stri
 	return nil
 }
 
-type SessionMe struct {
-	ID       string `json:"id"`
-	LID      string `json:"lid"`
-	JID      string `json:"jid"`
-	PushName string `json:"pushName"`
-}
-
-type SessionConfig struct {
-	Webhooks []WebhookConfig `json:"webhooks,omitempty"`
-	Ignore   *IgnoreConfig   `json:"ignore,omitempty"`
-}
-
-type WebhookConfig struct {
-	URL    string   `json:"url"`
-	Events []string `json:"events"`
-}
-
-type IgnoreConfig struct {
-	Status    bool `json:"status"`
-	Groups    bool `json:"groups"`
-	Channels  bool `json:"channels"`
-	Broadcast bool `json:"broadcast"`
-}
-
-type SessionInfo struct {
-	Name   string         `json:"name"`
-	Status string         `json:"status"`
-	Me     *SessionMe     `json:"me,omitempty"`
-	Config *SessionConfig `json:"config,omitempty"`
-}
-
-func defaultSessionConfig(webhookURL string) SessionConfig {
-	cfg := SessionConfig{
-		Ignore: &IgnoreConfig{
-			Status:    true,
-			Groups:    true,
-			Channels:  true,
-			Broadcast: true,
-		},
-	}
-	if strings.TrimSpace(webhookURL) != "" {
-		cfg.Webhooks = []WebhookConfig{{
-			URL:    strings.TrimSpace(webhookURL),
-			Events: DefaultWebhookEvents,
-		}}
-	}
-	return cfg
-}
-
-// CreateAndStartSession cria e inicia uma sessão WAHA já com webhook e filtros de grupo/status.
+// CreateAndStartSession cria e inicia uma sessão WAHA já com webhook, retries, noweb.store e filtros.
 func (c *Client) CreateAndStartSession(ctx context.Context, sessionName, webhookURL string) (*SessionInfo, error) {
 	req := map[string]any{
 		"name":   strings.TrimSpace(sessionName),
@@ -197,39 +148,4 @@ func (c *Client) EnsureSessionRunning(ctx context.Context, sessionName, webhookU
 		return &started, nil
 	}
 	return info, nil
-}
-
-func needsWebhookMerge(cfg *SessionConfig, webhookURL string) bool {
-	target := strings.TrimSpace(webhookURL)
-	if target == "" {
-		return false
-	}
-	if cfg == nil {
-		return true
-	}
-	for _, wh := range cfg.Webhooks {
-		if strings.TrimSpace(wh.URL) == target {
-			return false
-		}
-	}
-	return true
-}
-
-func mergeSessionConfig(cur *SessionConfig, webhookURL string) SessionConfig {
-	out := defaultSessionConfig(webhookURL)
-	if cur == nil {
-		return out
-	}
-	target := strings.TrimSpace(webhookURL)
-	merged := make([]WebhookConfig, 0, len(cur.Webhooks)+1)
-	for _, wh := range cur.Webhooks {
-		if strings.TrimSpace(wh.URL) != "" && strings.TrimSpace(wh.URL) != target {
-			merged = append(merged, wh)
-		}
-	}
-	if target != "" {
-		merged = append(merged, WebhookConfig{URL: target, Events: DefaultWebhookEvents})
-	}
-	out.Webhooks = merged
-	return out
 }

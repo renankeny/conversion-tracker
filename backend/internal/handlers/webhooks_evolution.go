@@ -11,22 +11,23 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
+	"github.com/renankeny/conversion-tracker/backend/internal/cache"
 	"github.com/renankeny/conversion-tracker/backend/internal/domain"
 	"github.com/renankeny/conversion-tracker/backend/internal/queue"
 	"github.com/renankeny/conversion-tracker/backend/internal/repo"
 )
 
 type WebhookEvolution struct {
-	repo     *repo.WhatsAppRepo
-	enqueuer *queue.Enqueuer
+	repo        *repo.WhatsAppRepo
+	enqueuer    *queue.Enqueuer
+	accessGuard *cache.AccessGuard
 }
 
 func NewWebhookEvolution(repo *repo.WhatsAppRepo, enqueuer *queue.Enqueuer) *WebhookEvolution {
-	return &WebhookEvolution{
-		repo:     repo,
-		enqueuer: enqueuer,
-	}
+	return &WebhookEvolution{repo: repo, enqueuer: enqueuer}
 }
+
+func (h *WebhookEvolution) SetAccessGuard(g *cache.AccessGuard) { h.accessGuard = g }
 
 var acceptedEvolutionEvents = map[string]bool{
 	"Message":        true,
@@ -50,7 +51,7 @@ func (h *WebhookEvolution) HandleBySecret(w http.ResponseWriter, r *http.Request
 		return
 	}
 	inst, err := h.repo.GetInstanceByWebhookSecret(r.Context(), secret)
-	if err != nil || inst == nil {
+	if err != nil || inst == nil || (h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(r.Context(), inst.AccountID)) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -77,7 +78,7 @@ func (h *WebhookEvolution) HandleUazapiBySecret(w http.ResponseWriter, r *http.R
 		return
 	}
 	inst, err := h.repo.GetInstanceByWebhookSecret(r.Context(), secret)
-	if err != nil || inst == nil {
+	if err != nil || inst == nil || (h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(r.Context(), inst.AccountID)) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}
@@ -97,7 +98,7 @@ func (h *WebhookEvolution) HandleLegacyByName(w http.ResponseWriter, r *http.Req
 		return
 	}
 	inst, err := h.repo.GetInstanceByName(r.Context(), instanceName)
-	if err != nil || inst == nil {
+	if err != nil || inst == nil || (h.accessGuard != nil && !h.accessGuard.IsAccountEnabled(r.Context(), inst.AccountID)) {
 		w.WriteHeader(http.StatusOK)
 		return
 	}

@@ -1,11 +1,13 @@
 import { computed } from 'vue'
-import type { DashboardConfig } from '#shared/types'
+import type { AccessSuspendedState, DashboardConfig } from '#shared/types'
+import { extractAccessSuspended } from '~/composables/useAccessSuspension'
 import { errorMessage } from '~/utils/errorMessage'
 
 interface PortalMetaState {
   loadingMeta: boolean
   metaLoaded: boolean
   notFound: boolean
+  suspended: AccessSuspendedState | null
   loadError: string | null
   pixelLabel: string
   currency: string
@@ -20,6 +22,7 @@ export const useClientPortal = (token: string) => {
     loadingMeta: false,
     metaLoaded: false,
     notFound: false,
+    suspended: null,
     loadError: null,
     pixelLabel: '',
     currency: 'BRL',
@@ -44,15 +47,23 @@ export const useClientPortal = (token: string) => {
       state.value.dashboardConfig = res.dashboard_config || null
       state.value.metaLoaded = true
       state.value.notFound = false
+      state.value.suspended = null
       state.value.loadError = null
     } catch (err: unknown) {
+      const suspended = extractAccessSuspended(err)
+      if (suspended) {
+        state.value.suspended = suspended
+        state.value.notFound = false
+        state.value.loadError = null
+        return
+      }
       const code = err && typeof err === 'object' ? (err as { statusCode?: number }).statusCode : undefined
       if (code === 404 || code === 410) {
         state.value.notFound = true
         state.value.loadError = null
-      } else {
-        state.value.loadError = errorMessage(err, 'Não foi possível carregar o portal no momento.')
+        return
       }
+      state.value.loadError = errorMessage(err, 'Não foi possível carregar o portal no momento.')
     } finally {
       state.value.loadingMeta = false
     }

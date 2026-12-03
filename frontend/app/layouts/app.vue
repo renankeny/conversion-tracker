@@ -21,7 +21,7 @@
 </template>
 
 <script setup lang="ts">
-import type { UserNotificationItem } from '#shared/types'
+import type { AccessSuspendedState, UserNotificationItem } from '#shared/types'
 import { useClientOnboardingWizard } from '~/composables/useClientOnboardingWizard'
 import { useSystemUpdate } from '~/composables/useSystemUpdate'
 import { useAuthStore } from '~/stores/useAuthStore'
@@ -38,12 +38,25 @@ const liveStore = useLiveEventsStore()
 const notifStore = useNotificationsStore()
 const { checkForUpdates, resetUpdateState } = useSystemUpdate()
 const { closeWizard, resetWizard } = useClientOnboardingWizard()
+const { setSuspended } = useAccessSuspension()
 let offRealtimeNotif: (() => void) | null = null
+let offRealtimeSuspended: (() => void) | null = null
 
 onMounted(async () => {
   void notifStore.initClientPWA()
   offRealtimeNotif = liveStore.onCustomEvent<UserNotificationItem>('notification_created', (item) => {
     notifStore.pushIncomingRealtime(item)
+  })
+  offRealtimeSuspended = liveStore.onCustomEvent<AccessSuspendedState>('access_suspended', (ev) => {
+    if (!ev?.active) return
+    if (ev.scope === 'user') {
+      setSuspended(ev)
+      liveStore.disconnect()
+      return
+    }
+    if (ev.scope === 'account' && !authStore.isOwner && String(ev.account_id) === String(tenantStore.activeAccountId)) {
+      setSuspended(ev)
+    }
   })
   if (!token.value) return
   if (authStore.canManageAccounts && !tenantStore.loaded) {
@@ -57,33 +70,37 @@ onMounted(async () => {
 })
 
 watch(token, async (newToken) => {
-  if (newToken) {
-    if (authStore.canManageAccounts && !tenantStore.loaded) {
-      await tenantStore.fetchAccounts().catch(() => {})
-    }
-    if (token.value === newToken) {
-      void liveStore.connect(newToken)
-      void notifStore.fetchOverview(true).catch(() => {})
-      void checkForUpdates(true)
-    }
-  } else {
+  if (!newToken) {
     liveStore.disconnect()
     resetUpdateState()
     closeWizard()
     resetWizard()
+    return
+  }
+  if (authStore.canManageAccounts && !tenantStore.loaded) {
+    await tenantStore.fetchAccounts().catch(() => {})
+  }
+  if (token.value === newToken) {
+    void liveStore.connect(newToken)
+    void notifStore.fetchOverview(true).catch(() => {})
+    void checkForUpdates(true)
   }
 })
 
 watch(
   () => authStore.isOwner,
   (isOwner) => {
-    if (isOwner && token.value) void checkForUpdates()
-    else if (!isOwner) resetUpdateState()
+    if (isOwner && token.value) {
+      void checkForUpdates()
+      return
+    }
+    if (!isOwner) resetUpdateState()
   },
 )
 
 onUnmounted(() => {
   offRealtimeNotif?.()
+  offRealtimeSuspended?.()
   liveStore.disconnect()
 })
 </script>

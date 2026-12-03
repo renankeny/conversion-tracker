@@ -146,7 +146,11 @@ func (r *WhatsAppAIRepo) ResolveOpenAIKey(ctx context.Context, accountID, fallba
 
 func (r *WhatsAppAIRepo) ListEnabledAccounts(ctx context.Context) ([]int64, error) {
 	rows, err := r.pool.Query(ctx, `
-		SELECT account_id FROM account_ai_settings WHERE enabled = TRUE ORDER BY account_id ASC
+		SELECT s.account_id
+		FROM account_ai_settings s
+		JOIN accounts a ON a.id = s.account_id
+		WHERE s.enabled = TRUE AND a.enabled = TRUE
+		ORDER BY s.account_id ASC
 	`)
 	if err != nil {
 		return nil, err

@@ -159,6 +159,10 @@ func TenantMiddlewareWithSessions(pool *pgxpool.Pool, sessions *cache.SessionSto
 				next.ServeHTTP(w, r)
 				return
 			}
+			if isAccountPauseExempt(r.Method, r.URL.Path, c.Role) || strings.HasSuffix(r.URL.Path, "/admin/logout") {
+				next.ServeHTTP(w, r)
+				return
+			}
 
 			if reqAcc <= 0 {
 				next.ServeHTTP(w, r)
