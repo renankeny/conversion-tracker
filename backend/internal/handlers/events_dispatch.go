@@ -28,8 +28,8 @@ func (h *Events) handle(w http.ResponseWriter, r *http.Request, req sendRequest)
 	ua := r.Header.Get("User-Agent")
 	geo, _ := h.geo.Resolve(ip)
 
-	country := strings.ToLower(geo.Country)
-	state := strings.ToLower(geo.State)
+	country := util.NormalizeCountry(geo.Country)
+	state := util.NormalizeStateISO(geo.State)
 	city := util.NormalizeCity(geo.City)
 	postal := geo.PostalCode
 	if req.PostalCode != "" {
@@ -47,13 +47,13 @@ func (h *Events) handle(w http.ResponseWriter, r *http.Request, req sendRequest)
 		writeJSON(w, http.StatusOK, map[string]any{
 			"city":              city,
 			"state":             state,
-			"postal_code":       postal,
+			"postal_code":       util.NormalizeMetaZip(postal, country),
 			"country":           country,
-			"client_ip_address": ip,
-			"client_user_agent": ua,
+			"client_ip_address": util.SanitizePublicClientIP(ip),
+			"client_user_agent": util.SanitizeClientUserAgent(ua),
 			"fbc":               req.FBC,
 			"fbp":               req.FBP,
-			"external_id":       req.UserID,
+			"external_id":       util.NormalizeExternalID(req.UserID),
 		})
 		return
 	}

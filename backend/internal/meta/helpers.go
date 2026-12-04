@@ -57,10 +57,10 @@ func isBogusTokenString(s string) bool {
 
 func cleanFBP(raw string) string {
 	s := strings.TrimSpace(raw)
-	if isBogusTokenString(s) || !strings.HasPrefix(s, "fb.") {
+	if isBogusTokenString(s) || strings.ContainsAny(s, " \t\r\n") {
 		return ""
 	}
-	return s
+	return normalizeFBTokenParts(s, 1)
 }
 
 func cleanFBC(raw string, eventTimeSec int64) string {
@@ -69,16 +69,63 @@ func cleanFBC(raw string, eventTimeSec int64) string {
 		return ""
 	}
 	if strings.HasPrefix(s, "fb.") {
-		return s
+		return normalizeFBTokenParts(s, 8)
 	}
 	if len(s) >= 12 {
 		tsMs := time.Now().UnixMilli()
 		if eventTimeSec > 0 {
-			tsMs = eventTimeSec * 1000
+			tsMs = normalizeEventTime(eventTimeSec) * 1000
 		}
 		return fmt.Sprintf("fb.1.%d.%s", tsMs, s)
 	}
 	return ""
+}
+
+func normalizeFBTokenParts(s string, minValueLen int) string {
+	parts := strings.SplitN(s, ".", 4)
+	if len(parts) != 4 || parts[0] != "fb" {
+		return ""
+	}
+	if len(parts[1]) == 0 || len(parts[1]) > 2 || !isDigitsOnly(parts[1]) {
+		return ""
+	}
+	ts := parts[2]
+	if !isDigitsOnly(ts) {
+		return ""
+	}
+	if len(ts) == 10 {
+		ts += "000"
+	}
+	if len(ts) < 12 || len(ts) > 16 {
+		return ""
+	}
+	val := parts[3]
+	if len(val) < minValueLen || isBogusTokenString(val) {
+		return ""
+	}
+	return "fb." + parts[1] + "." + ts + "." + val
+}
+
+func isDigitsOnly(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func normalizeEventTime(raw int64) int64 {
+	if raw > 1_000_000_000_000 {
+		raw /= 1000
+	}
+	if raw <= 0 {
+		return time.Now().Unix()
+	}
+	return raw
 }
 
 func orDefault(s, d string) string {
@@ -105,10 +152,9 @@ func ResolveEffectiveEvent(in domain.SendEventInput) (eventName, actionSrc strin
 		(actionSrc == "business_messaging" || in.ActionSource == "")
 	if isMessaging {
 		actionSrc = "business_messaging"
-	} else {
-		if actionSrc == "business_messaging" || (actionSrc == "website" && strings.TrimSpace(in.SourceURL) == "") {
-			actionSrc = "system_generated"
-		}
+	}
+	if !isMessaging && (actionSrc == "business_messaging" || (actionSrc == "website" && strings.TrimSpace(in.SourceURL) == "")) {
+		actionSrc = "system_generated"
 	}
 
 	eventName = in.EventName

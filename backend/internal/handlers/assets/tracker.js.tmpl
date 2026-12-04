@@ -566,6 +566,7 @@
   });
 
   var customEvents = {
+    AddShippingInfo: true,
     Scroll_25: true, Scroll_50: true, Scroll_75: true, Scroll_90: true,
     Timer_1min: true, PlayVideo: true,
     ViewVideo_25: true, ViewVideo_50: true, ViewVideo_75: true, ViewVideo_90: true
@@ -1181,15 +1182,12 @@
     var ud = {};
     if (initData.city) ud.ct = initData.city;
     if (initData.state) ud.st = initData.state;
-    if (initData.postal_code) ud.zp = initData.postal_code;
+    if (initData.postal_code) {
+      var zpNorm = String(initData.postal_code).trim().toLowerCase().replace(/\s+/g, "").split("-")[0];
+      if (zpNorm.length >= 2) ud.zp = zpNorm;
+    }
     if (initData.country) ud.country = initData.country;
-    if (initData.client_ip_address) ud.client_ip_address = initData.client_ip_address;
-    if (initData.client_user_agent) ud.client_user_agent = initData.client_user_agent;
-    var fbc = initData.fbc || getPersistent("_fbc");
-    var fbp = initData.fbp || getPersistent("_fbp");
-    if (fbc) ud.fbc = fbc;
-    if (fbp) ud.fbp = fbp;
-    if (userId) ud.external_id = userId;
+    if (userId) ud.external_id = String(userId).trim().toLowerCase();
     var fresh = getUserDataCookie();
     if (fresh.first_name) ud.fn = fresh.first_name;
     if (fresh.last_name) ud.ln = fresh.last_name;
@@ -1199,6 +1197,14 @@
       ud.ph = e164 ? e164.replace(/^\+/, "") : fresh.phone;
     }
     return ud;
+  }
+
+  function syncClientMetaCookies(initData) {
+    initData = initData || {};
+    var fbc = initData.fbc || getPersistent("_fbc");
+    var fbp = initData.fbp || getPersistent("_fbp");
+    if (fbc) clientUserData.fbc = fbc;
+    if (fbp) clientUserData.fbp = fbp;
   }
 
   var initializedFbqPixels = {};
@@ -1214,37 +1220,40 @@
       t.onerror = function () {};
       t.src = v;
       s = b.getElementsByTagName(e)[0];
-      if (s && s.parentNode) s.parentNode.insertBefore(t, s);
-      else (b.head || b.documentElement).appendChild(t);
+      if (s && s.parentNode) { s.parentNode.insertBefore(t, s); return; }
+      (b.head || b.documentElement).appendChild(t);
     }(window, document, "script", "https://connect.facebook.net/en_US/fbevents.js");
 
-    clientUserData = buildAdvancedMatching({});
+    var fbqUD = buildAdvancedMatching({});
+    clientUserData = Object.assign({}, fbqUD);
+    syncClientMetaCookies({});
     for (var i = 0; i < TF_META_PIXEL_IDS.length; i++) {
       var pid = TF_META_PIXEL_IDS[i];
       if (!initializedFbqPixels[pid]) {
         initializedFbqPixels[pid] = true;
-        window.fbq("init", pid, clientUserData);
+        window.fbq("init", pid, fbqUD);
       }
     }
   }
 
   function refreshFbqAdvancedMatching(initData) {
+    var resolvedInit = initData || lastInitData;
+    var fbqUD = buildAdvancedMatching(resolvedInit);
+    clientUserData = Object.assign({}, fbqUD);
+    syncClientMetaCookies(resolvedInit);
     if (!TF_META_PIXEL_IDS || !TF_META_PIXEL_IDS.length || !window.fbq) return;
-    var ud = buildAdvancedMatching(initData || lastInitData);
-    clientUserData = ud;
     for (var i = 0; i < TF_META_PIXEL_IDS.length; i++) {
       var pid = TF_META_PIXEL_IDS[i];
       if (!initializedFbqPixels[pid]) {
         initializedFbqPixels[pid] = true;
-        window.fbq("init", pid, ud);
-      } else {
-        // Atualiza propriedades do usuário sem re-executar 'init' e causar erro de duplicidade
-        try {
-          if (typeof window.fbq.setUserProperties === "function") {
-            window.fbq.setUserProperties(pid, ud);
-          }
-        } catch (e) {}
+        window.fbq("init", pid, fbqUD);
+        continue;
       }
+      try {
+        if (typeof window.fbq.setUserProperties === "function") {
+          window.fbq.setUserProperties(pid, fbqUD);
+        }
+      } catch (e) {}
     }
   }
 

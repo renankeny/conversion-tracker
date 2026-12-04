@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"strings"
 	"time"
@@ -116,23 +117,27 @@ func BuildCAPIPayload(in domain.SendEventInput, testCode, partnerAgent string) (
 }
 
 func buildPayload(in domain.SendEventInput, testCode, partnerAgent string) map[string]any {
+	eventName, actionSrc, isMessaging := ResolveEffectiveEvent(in)
+	evTime := normalizeEventTime(in.EventTime)
+	fn, ln := util.SplitAndNormalizePersonName(in.FirstName, in.LastName)
+
 	userData := map[string]any{}
 	setHashed(userData, "em", util.NormalizeEmail(in.Email))
 	setPhoneHashed(userData, in.Phone, in.Country)
-	setHashed(userData, "fn", util.NormalizeName(in.FirstName))
-	setHashed(userData, "ln", util.NormalizeName(in.LastName))
+	setHashed(userData, "fn", fn)
+	setHashed(userData, "ln", ln)
 	setHashed(userData, "ct", util.NormalizeCity(in.City))
 	setHashed(userData, "st", util.NormalizeStateISO(in.State))
-	setHashed(userData, "zp", util.NormalizeZipWithCountry(in.PostalCode, in.Country))
+	setHashed(userData, "zp", util.NormalizeMetaZip(in.PostalCode, in.Country))
 	setHashed(userData, "country", util.NormalizeCountry(in.Country))
-	setHashed(userData, "external_id", strings.TrimSpace(in.ExternalID))
+	setHashed(userData, "external_id", util.NormalizeExternalID(in.ExternalID))
 
-	setIfNotEmpty(userData, "client_ip_address", in.ClientIP)
-	setIfNotEmpty(userData, "client_user_agent", in.ClientUserAgent)
-	setIfNotEmpty(userData, "fbp", cleanFBP(in.FBP))
-	setIfNotEmpty(userData, "fbc", cleanFBC(in.FBC, in.EventTime))
-
-	eventName, actionSrc, isMessaging := ResolveEffectiveEvent(in)
+	setIfNotEmpty(userData, "client_ip_address", util.SanitizePublicClientIP(in.ClientIP))
+	setIfNotEmpty(userData, "client_user_agent", util.SanitizeClientUserAgent(in.ClientUserAgent))
+	if !isMessaging {
+		setIfNotEmpty(userData, "fbp", cleanFBP(in.FBP))
+		setIfNotEmpty(userData, "fbc", cleanFBC(in.FBC, evTime))
+	}
 	if isMessaging {
 		setIfNotEmpty(userData, "ctwa_clid", in.CtwaClid)
 		setIfNotEmpty(userData, "page_id", in.PageID)
@@ -156,21 +161,24 @@ func buildPayload(in domain.SendEventInput, testCode, partnerAgent string) map[s
 		customData["content_name"] = in.ContentName
 	}
 	if in.Value != nil {
-		customData["value"] = *in.Value
-		customData["currency"] = domain.NormalizeWhatsAppCurrency(in.Currency)
+		v := *in.Value
+		if !math.IsNaN(v) && !math.IsInf(v, 0) && v >= 0 {
+			customData["value"] = math.Round(v*100) / 100
+			customData["currency"] = domain.NormalizeWhatsAppCurrency(in.Currency)
+		}
 	}
 	if in.OrderID != "" {
 		customData["order_id"] = in.OrderID
 	}
-	if in.NumItems != nil && *in.NumItems > 0 {
-		customData["num_items"] = *in.NumItems
-	} else if in.AggregatedCount > 1 {
-		customData["num_items"] = in.AggregatedCount
+	numItems := 0
+	if in.AggregatedCount > 1 {
+		numItems = in.AggregatedCount
 	}
-
-	evTime := in.EventTime
-	if evTime <= 0 {
-		evTime = time.Now().Unix()
+	if in.NumItems != nil && *in.NumItems > 0 {
+		numItems = *in.NumItems
+	}
+	if numItems > 0 {
+		customData["num_items"] = numItems
 	}
 
 	event := map[string]any{
@@ -182,7 +190,8 @@ func buildPayload(in domain.SendEventInput, testCode, partnerAgent string) map[s
 	}
 	if isMessaging {
 		event["messaging_channel"] = orDefault(in.MessagingChannel, "whatsapp")
-	} else if actionSrc == "website" && strings.TrimSpace(in.SourceURL) != "" {
+	}
+	if !isMessaging && actionSrc == "website" && strings.TrimSpace(in.SourceURL) != "" {
 		event["event_source_url"] = strings.TrimSpace(in.SourceURL)
 	}
 	if len(customData) > 0 {

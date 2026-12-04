@@ -256,24 +256,26 @@
 
   function refreshPixels(init) {
     init = init || lastInit || {};
-    var f = getUD();
+    var f = getUD(), fbc = init.fbc || getP("_fbc"), fbp = init.fbp || getP("_fbp");
+    if (fbc) clientUD.fbc = fbc;
+    if (fbp) clientUD.fbp = fbp;
     if (META_IDS.length && W.fbq) {
-      var ud = {}, fbc = init.fbc || getP("_fbc"), fbp = init.fbp || getP("_fbp");
-      var map = [["city", "ct"], ["state", "st"], ["country", "country"], ["client_ip_address", "client_ip_address"], ["client_user_agent", "client_user_agent"]];
+      var ud = {}, rawZp = init.postal_code || f.postal_code;
+      var map = [["city", "ct"], ["state", "st"], ["country", "country"]];
       for (var m = 0; m < map.length; m++) if (init[map[m][0]]) ud[map[m][1]] = init[map[m][0]];
-      if (init.postal_code || f.postal_code) ud.zp = init.postal_code || f.postal_code;
-      if (fbc) ud.fbc = fbc;
-      if (fbp) ud.fbp = fbp;
-      if (userId) ud.external_id = userId;
+      if (rawZp) {
+        var zp = String(rawZp).trim().toLowerCase().replace(/\s+/g, "").split("-")[0];
+        if (zp.length >= 2) ud.zp = zp;
+      }
+      if (userId) ud.external_id = String(userId).trim().toLowerCase();
       if (f.first_name) ud.fn = f.first_name;
       if (f.last_name) ud.ln = f.last_name;
       if (f.email) ud.em = f.email;
       if (f.phone) ud.ph = cleanPhone(f.phone) || f.phone;
-      clientUD = ud;
       for (var i = 0; i < META_IDS.length; i++) {
         var pid = META_IDS[i];
-        if (!initFbq[pid]) { initFbq[pid] = 1; W.fbq("init", pid, ud); }
-        else try { if (W.fbq.setUserProperties) W.fbq.setUserProperties(pid, ud); } catch (e) {}
+        if (!initFbq[pid]) { initFbq[pid] = 1; W.fbq("init", pid, ud); continue; }
+        try { if (W.fbq.setUserProperties) W.fbq.setUserProperties(pid, ud); } catch (e) {}
       }
     }
     if (TT_IDS.length && W.ttq) {

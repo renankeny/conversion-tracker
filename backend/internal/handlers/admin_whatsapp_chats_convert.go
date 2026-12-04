@@ -95,14 +95,16 @@ func (h *AdminWhatsAppChats) Convert(w http.ResponseWriter, r *http.Request) {
 	actionSource := "website"
 	msgChannel := ""
 	eventName := body.EventName
-	if ctwaClid != "" && pageID != "" {
+	isMessaging := ctwaClid != "" && pageID != ""
+	if isMessaging {
 		actionSource = "business_messaging"
 		msgChannel = "whatsapp"
 		sourceURL = ""
 		if eventName == domain.EventLead {
 			eventName = domain.EventLeadSubmitted
 		}
-	} else {
+	}
+	if !isMessaging {
 		ctwaClid = ""
 		pageID = ""
 		if sourceURL == "" {
@@ -120,7 +122,8 @@ func (h *AdminWhatsAppChats) Convert(w http.ResponseWriter, r *http.Request) {
 		uEmail = u.Email
 	}
 	if cctx.TrackedUserID > 0 {
-		if eventName == domain.EventPurchase && body.Value != nil {
+		isPurchaseWithVal := eventName == domain.EventPurchase && body.Value != nil
+		if isPurchaseWithVal {
 			now := time.Now()
 			dupInFlight := cache.HasInFlightMatchingPurchase(ctx, h.rdb, accID, cctx.PixelName, uGroupID, cctx.TrackedUserID, cctx.ExternalID, cctx.Phone, uEmail, "", true, *body.Value, now)
 			dupDB := false
@@ -136,7 +139,8 @@ func (h *AdminWhatsAppChats) Convert(w http.ResponseWriter, r *http.Request) {
 				writeJSON(w, http.StatusOK, map[string]any{"queued": false, "deduplicated": true})
 				return
 			}
-		} else if h.aiRepo != nil && (eventName == domain.EventLead || eventName == domain.EventLeadSubmitted || eventName == domain.EventQualifiedLead) {
+		}
+		if !isPurchaseWithVal && h.aiRepo != nil && (eventName == domain.EventLead || eventName == domain.EventLeadSubmitted || eventName == domain.EventQualifiedLead) {
 			if dup, _ := h.aiRepo.HasLeadConversionSent(ctx, accID, cctx.TrackedUserID, cctx.PixelName); dup {
 				writeJSON(w, http.StatusOK, map[string]any{"queued": false, "deduplicated": true})
 				return
@@ -147,9 +151,11 @@ func (h *AdminWhatsAppChats) Convert(w http.ResponseWriter, r *http.Request) {
 	if h.crmRepo != nil && cctx.TrackedUserID > 0 {
 		var leadID int64
 		var synced bool
-		if eventName == domain.EventPurchase && body.Value != nil {
+		isPurchaseWithVal := eventName == domain.EventPurchase && body.Value != nil
+		if isPurchaseWithVal {
 			leadID, synced = h.crmRepo.SyncOrCreateLeadOnPurchase(ctx, accID, cctx.TrackedUserID, *body.Value, true)
-		} else {
+		}
+		if !isPurchaseWithVal {
 			leadID, synced = h.crmRepo.SyncLeadFromEventTrigger(ctx, accID, cctx.TrackedUserID, eventName, body.Value)
 		}
 		if synced && h.rdb != nil {
@@ -174,6 +180,29 @@ func (h *AdminWhatsAppChats) Convert(w http.ResponseWriter, r *http.Request) {
 		Value:            body.Value,
 		Currency:         domain.NormalizeWhatsAppCurrency(util.FirstNonEmpty(body.Currency, cctx.Currency)),
 		CRMSynced:        true,
+	}
+	if u != nil {
+		in.ExternalID = util.FirstNonEmpty(in.ExternalID, u.ExternalID)
+		in.Phone = util.FirstNonEmpty(in.Phone, u.Phone)
+		in.FirstName = util.FirstNonEmpty(in.FirstName, u.FirstName)
+		in.LastName = u.LastName
+		in.Email = u.Email
+		in.IDWpp = u.IDWpp
+		in.ClientIP = u.ClientIP
+		in.ClientUserAgent = u.ClientUserAgent
+		in.Country = u.Country
+		in.State = u.State
+		in.City = u.City
+		in.PostalCode = u.PostalCode
+		in.FBP = u.FBP
+		in.FBC = u.FBC
+		in.GCLID = u.GCLID
+		in.WBraid = u.WBraid
+		in.GBraid = u.GBraid
+		in.TTClid = u.TTClid
+		in.TTP = u.TTP
+		in.GA4ClientID = u.GA4ClientID
+		in.GA4SessionID = u.GA4SessionID
 	}
 	if err := h.enqueuer.EnqueueSendEvent(ctx, in); err != nil {
 		writeError(w, http.StatusInternalServerError, err.Error())

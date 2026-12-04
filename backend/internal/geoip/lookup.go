@@ -106,13 +106,52 @@ func (l *Lookup) Resolve(ip string) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
+	country := rec.Country.IsoCode
 	res := Result{
-		Country:    rec.Country.IsoCode,
-		City:       rec.City.Names["en"],
+		Country:    country,
+		City:       selectLocalizedName(country, rec.City.Names),
 		PostalCode: rec.Postal.Code,
 	}
 	if len(rec.Subdivisions) > 0 {
-		res.State = rec.Subdivisions[0].IsoCode
+		sub := rec.Subdivisions[0]
+		res.State = selectSubdivisionState(country, sub.IsoCode, sub.Names)
 	}
 	return res, nil
+}
+
+func selectLocalizedName(country string, names map[string]string) string {
+	if len(names) == 0 {
+		return ""
+	}
+	if country == "BR" || country == "PT" || country == "AO" || country == "MZ" {
+		if v := names["pt-BR"]; v != "" {
+			return v
+		}
+	}
+	if v := names["en"]; v != "" {
+		return v
+	}
+	if v := names["pt-BR"]; v != "" {
+		return v
+	}
+	for _, v := range names {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
+}
+
+func selectSubdivisionState(country, isoCode string, names map[string]string) string {
+	if len(isoCode) == 2 && isASCIIAlpha(isoCode[0]) && isASCIIAlpha(isoCode[1]) {
+		return isoCode
+	}
+	if named := selectLocalizedName(country, names); named != "" {
+		return named
+	}
+	return isoCode
+}
+
+func isASCIIAlpha(b byte) bool {
+	return (b >= 'A' && b <= 'Z') || (b >= 'a' && b <= 'z')
 }
